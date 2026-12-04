@@ -1,8 +1,10 @@
+import { useState } from "react";
 import Card from "../../../components/ui/Card";
 import { Alert } from "../../../components/ui/FeedbackStates";
 import { formatDateTime, formatNumber } from "../../../utils/formatters";
 import JobProgressStepper from "../../Migrations/components/JobProgressStepper";
 import type { Run, RunEvent } from "../../Projects/types/projectTypes";
+import { summarizeError } from "../errorSummary";
 import { isRunActive } from "../workbenchPresentation";
 import AgentTeam from "./AgentTeam";
 
@@ -19,7 +21,7 @@ export default function PipelinePanel({ run, events }: { run: Run; events: RunEv
         <Alert title={active ? "Problems so far" : "Errors"}>
           <ul>
             {run.errors.map((e, i) => (
-              <li key={i}>{e}</li>
+              <ErrorItem key={i} text={e} />
             ))}
           </ul>
         </Alert>
@@ -48,5 +50,25 @@ export default function PipelinePanel({ run, events }: { run: Run; events: RunEv
 
       <AgentTeam run={run} events={events} />
     </div>
+  );
+}
+
+/** One run error: a readable summary, with the full text (e.g. the provider's raw response) on request. */
+function ErrorItem({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const { summary, hasDetails } = summarizeError(text);
+  return (
+    <li className="run-error">
+      <span>{summary}</span>
+      {hasDetails && (
+        <>
+          {" "}
+          <button type="button" className="run-error-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            {open ? "Hide details" : "Show details"}
+          </button>
+          {open && <pre className="run-error-details">{text}</pre>}
+        </>
+      )}
+    </li>
   );
 }
