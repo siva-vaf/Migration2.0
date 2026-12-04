@@ -44,7 +44,8 @@ def gemini_factory(model: str, api_key: str, settings: Settings) -> LLMClient:
     return GeminiClient(
         model, api_key, token_budget=settings.token_budget, json_retries=settings.llm_json_retries,
         max_retries=settings.llm_max_retries, temperature=settings.llm_temperature,
-        backoff_base_s=settings.llm_backoff_base_s,
+        backoff_base_s=settings.llm_backoff_base_s, request_timeout_s=settings.llm_request_timeout_s,
+        validate_timeout_s=settings.llm_validate_timeout_s,
     )
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
 from typing import Any
 
@@ -97,32 +98,35 @@ class FallbackLLMClient(LLMClient):
             raise LLMError(f"{self._fallback_label} also failed: {exc} "
                            f"(primary: {self.switch_reason[:300]})") from None
 
-    def _validate(self, client: LLMClient) -> None:
-        before = (client.usage.prompt_tokens, client.usage.completion_tokens)
-        try:
-            client.validate_credentials()
-        finally:
-            self.usage.add(client.usage.prompt_tokens - before[0], client.usage.completion_tokens - before[1])
-
     def validate_credentials(self) -> None:
         """Check the primary; if it fails, the job may still start on the fallback.
 
         If the primary is fine but the fallback is not, the job starts without a fallback
-        (and says so in its events) instead of being rejected.
+        (and says so in its events) instead of being rejected. Both are checked at the same
+        time, so the user waits for one check, not two.
         """
-        try:
-            self._validate(self.primary)
-        except LLMError as primary_exc:
+        def check(client: LLMClient) -> LLMError | None:
             try:
-                self._validate(self.fallback)
-            except LLMError as fallback_exc:
+                client.validate_credentials()
+            except LLMError as exc:
+                return exc
+            return None
+
+        before = [(c.usage.prompt_tokens, c.usage.completion_tokens) for c in (self.primary, self.fallback)]
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm-validate") as pool:
+            primary_f, fallback_f = pool.submit(check, self.primary), pool.submit(check, self.fallback)
+            primary_exc, fallback_exc = primary_f.result(), fallback_f.result()
+        for client, (p0, c0) in zip((self.primary, self.fallback), before):
+            self.usage.add(client.usage.prompt_tokens - p0, client.usage.completion_tokens - c0)
+
+        if primary_exc is not None:
+            if fallback_exc is not None:
                 raise LLMCredentialsError(f"primary model {self.primary_model}: {primary_exc}; "
                                           f"fallback model {self.fallback_model}: {fallback_exc}") from None
             self._switch(str(primary_exc))
             return
-        try:
-            self._validate(self.fallback)
-        except LLMError as exc:
+        if fallback_exc is not None:
+            exc = fallback_exc
             self.fallback_available = False
             label = self._fallback_label[0].upper() + self._fallback_label[1:]
             self._notice(f"{label} is not usable ({str(exc)[:300]}); "

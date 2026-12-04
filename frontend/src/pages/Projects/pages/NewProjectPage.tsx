@@ -50,7 +50,8 @@ export default function NewProjectPage() {
     use_fallback: true,
     max_repair_iterations: Math.min(defaultRepairs, MAX_REPAIR_ITERATIONS),
   });
-  const [busy, setBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const busy = busyLabel !== null;
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -75,7 +76,7 @@ export default function NewProjectPage() {
 
   const create = async (startNow: boolean) => {
     if (!zip) return;
-    setBusy(true);
+    setBusyLabel("Uploading project…");
     setError(null);
     let projectId: string | null = null;
     try {
@@ -87,6 +88,7 @@ export default function NewProjectPage() {
         navigate(workbenchPath(project.id, "studio"));
         return;
       }
+      setBusyLabel("Checking the model key…");
       const run = await projectsApi.startRun(project.id, options);
       showToast("Migration started", "success");
       useProjectsStore.getState().refresh();
@@ -100,7 +102,7 @@ export default function NewProjectPage() {
         setError((e as Error).message);
       }
     } finally {
-      setBusy(false);
+      setBusyLabel(null);
     }
   };
 
@@ -224,7 +226,7 @@ export default function NewProjectPage() {
                 Create without running
               </Button>
               <Button variant="primary" icon="play" onClick={() => create(true)} disabled={busy || !canRun}>
-                {busy ? "Starting…" : "Create & start migration"}
+                {busyLabel ?? "Create & start migration"}
               </Button>
             </div>
           </div>

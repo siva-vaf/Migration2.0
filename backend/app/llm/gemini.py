@@ -50,6 +50,8 @@ class GeminiClient(LLMClient):
         max_retries: int = 5,
         temperature: float = 0.2,
         backoff_base_s: float = 1.0,
+        request_timeout_s: float = 600.0,
+        validate_timeout_s: float = 30.0,
     ) -> None:
         super().__init__(model, token_budget=token_budget, json_retries=json_retries)
         from google import genai
@@ -58,7 +60,9 @@ class GeminiClient(LLMClient):
         self._types = types
         self._errors = errors
         self._api_key = api_key
-        self._client = genai.Client(api_key=api_key)
+        # Without a timeout a stalled connection would block a job (or the start request) forever.
+        self._client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=int(request_timeout_s * 1000)))
+        self.validate_timeout_s = validate_timeout_s
         self.max_retries = max_retries
         self.temperature = temperature
         self.backoff_base_s = backoff_base_s
@@ -66,8 +70,9 @@ class GeminiClient(LLMClient):
     def _safe(self, exc: BaseException) -> str:
         return redact(f"{type(exc).__name__}: {exc}", self._api_key)
 
-    def _call(self, contents: str, config: Any) -> Any:
+    def _call(self, contents: str, config: Any, max_retries: int | None = None) -> Any:
         """Call ``generate_content`` with exponential backoff on transient errors."""
+        max_retries = self.max_retries if max_retries is None else max_retries
         attempt = 0
         while True:
             try:
@@ -78,7 +83,7 @@ class GeminiClient(LLMClient):
                     # e.g. a daily quota: retrying now only burns time (and possibly more quota)
                     raise LLMError(f"quota exhausted (server asks to retry in {server_retry_delay_s(exc):.0f}s): "
                                    + self._safe(exc)) from None
-                if code in RETRYABLE_CODES and attempt < self.max_retries:
+                if code in RETRYABLE_CODES and attempt < max_retries:
                     delay = self.backoff_base_s * (2**attempt) + random.uniform(0, self.backoff_base_s)
                     logger.warning("gemini transient error code=%s, retry %d in %.1fs", code, attempt + 1, delay)
                     time.sleep(delay)
@@ -88,13 +93,13 @@ class GeminiClient(LLMClient):
                     raise LLMCredentialsError(self._safe(exc)) from None
                 raise LLMError(self._safe(exc)) from None
             except (ConnectionError, TimeoutError, OSError) as exc:
-                if attempt < self.max_retries:
+                if attempt < max_retries:
                     time.sleep(self.backoff_base_s * (2**attempt))
                     attempt += 1
                     continue
                 raise LLMError(self._safe(exc)) from None
             except Exception as exc:  # noqa: BLE001 - SDK/httpx errors; never leak the key
-                if type(exc).__module__.startswith("httpx") and attempt < self.max_retries:
+                if type(exc).__module__.startswith("httpx") and attempt < max_retries:
                     time.sleep(self.backoff_base_s * (2**attempt))
                     attempt += 1
                     continue
@@ -120,9 +125,14 @@ class GeminiClient(LLMClient):
 
     def validate_credentials(self) -> None:
         """Tiny call to confirm the key and model are valid."""
-        config = self._types.GenerateContentConfig(temperature=0.0, max_output_tokens=16)
+        # Runs while the user waits on "Start": a short timeout and one retry, not the job's full backoff.
+        config = self._types.GenerateContentConfig(
+            temperature=0.0,
+            max_output_tokens=16,
+            http_options=self._types.HttpOptions(timeout=int(self.validate_timeout_s * 1000)),
+        )
         try:
-            response = self._call("Reply with the single word: ok", config)
+            response = self._call("Reply with the single word: ok", config, max_retries=1)
         except LLMCredentialsError:
             raise
         except LLMError as exc:

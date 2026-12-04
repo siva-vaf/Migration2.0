@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     llm_json_retries: int = 2
     llm_temperature: float = 0.2
     llm_backoff_base_s: float = 1.0
+    llm_request_timeout_s: float = 600.0
+    llm_validate_timeout_s: float = 30.0
     validate_llm_on_submit: bool = True
 
     # Document / prompt sizing

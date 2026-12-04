@@ -69,8 +69,29 @@ def test_gemini_daily_quota_429_fails_fast_but_short_429_retries(monkeypatch: py
 
     monkeypatch.setattr(client._client.models, "generate_content", rate_limited)
     with pytest.raises(LLMError):
-        client.validate_credentials()
+        client._call("x", None)  # job calls use the full backoff
     assert len(calls) == 4  # 1 + 3 retries
+
+    calls.clear()
+    with pytest.raises(LLMError):
+        client.validate_credentials()  # the key check runs while the user waits: one retry only
+    assert len(calls) == 2
+
+
+def test_gemini_key_check_has_a_short_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("google.genai")
+    from app.llm.gemini import GeminiClient
+
+    client = GeminiClient("gemini-x", "AIzaSy-unit-test-key-timeout-01", token_budget=1000, validate_timeout_s=7)
+    seen = {}
+
+    def fake(**kw: object) -> object:
+        seen["timeout"] = kw["config"].http_options.timeout
+        return type("R", (), {"usage_metadata": None})()
+
+    monkeypatch.setattr(client._client.models, "generate_content", fake)
+    client.validate_credentials()
+    assert seen["timeout"] == 7000
 
 
 def test_gemini_client_redacts_key_in_errors(monkeypatch: pytest.MonkeyPatch) -> None:
