@@ -404,7 +404,11 @@ export default function WorkbenchPage() {
 
       {tab === "results" &&
         (run ? (
-          <ResultsPanel run={run} />
+          <ResultsPanel
+            run={run}
+            projectName={project.name}
+            runLabel={`Run #${runs.length - runs.findIndex((r) => r.id === run.id)} (${shortId(run.id)})`}
+          />
         ) : (
           <div className="card">
             <EmptyState title="No results yet">Start a migration to get a verified report.</EmptyState>

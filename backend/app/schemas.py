@@ -270,6 +270,16 @@ class TokenUsageReport(BaseModel):
     budget: int = 0
 
 
+class FixSuggestion(BaseModel):
+    """A problem found in the run and how the user can solve it. Built deterministically from run data."""
+
+    severity: Literal["high", "medium", "low"]
+    title: str
+    problem: str = ""
+    steps: list[str] = Field(default_factory=list)
+    files: list[str] = Field(default_factory=list)
+
+
 class TestReport(BaseModel):
     """Schema of ``reports/test_report.json``."""
 
@@ -295,6 +305,7 @@ class TestReport(BaseModel):
     iterations: list[IterationRecord] = Field(default_factory=list)
     best_iteration: int | None = None
     token_usage: TokenUsageReport = Field(default_factory=TokenUsageReport)
+    fix_suggestions: list[FixSuggestion] = Field(default_factory=list)
     created_at: str = ""
     started_at: str = ""
     finished_at: str = ""

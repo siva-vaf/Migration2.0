@@ -98,6 +98,15 @@ export interface TokenUsageReport {
   budget: number;
 }
 
+/** A problem found in the run and how to solve it (built from run data by the backend). */
+export interface FixSuggestion {
+  severity: "high" | "medium" | "low";
+  title: string;
+  problem: string;
+  steps: string[];
+  files: string[];
+}
+
 export interface TestReport {
   job_id: string;
   migration_type: string;
@@ -119,6 +128,8 @@ export interface TestReport {
   iterations: IterationRecord[];
   best_iteration: number | null;
   token_usage: TokenUsageReport;
+  /** Absent in reports written before fix suggestions existed. */
+  fix_suggestions?: FixSuggestion[];
   created_at?: string;
   started_at?: string;
   finished_at?: string;

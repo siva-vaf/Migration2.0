@@ -1,20 +1,13 @@
-import { useEffect, useRef } from "react";
 import Card from "../../../components/ui/Card";
-import { Alert, EmptyState } from "../../../components/ui/FeedbackStates";
-import { formatDateTime, formatNumber, formatTime } from "../../../utils/formatters";
+import { Alert } from "../../../components/ui/FeedbackStates";
+import { formatDateTime, formatNumber } from "../../../utils/formatters";
 import JobProgressStepper from "../../Migrations/components/JobProgressStepper";
-import { humanize } from "../../Migrations/migrationPresentation";
 import type { Run, RunEvent } from "../../Projects/types/projectTypes";
 import { isRunActive } from "../workbenchPresentation";
+import AgentTeam from "./AgentTeam";
 
 export default function PipelinePanel({ run, events }: { run: Run; events: RunEvent[] }) {
-  const logRef = useRef<HTMLDivElement>(null);
   const active = isRunActive(run);
-
-  useEffect(() => {
-    const el = logRef.current;
-    if (el && active) el.scrollTop = el.scrollHeight; // follow the live log
-  }, [events.length, active]);
 
   return (
     <div className="pipeline">
@@ -53,21 +46,7 @@ export default function PipelinePanel({ run, events }: { run: Run; events: RunEv
         </div>
       </div>
 
-      <Card title={`Agent activity (${events.length})`}>
-        {events.length === 0 ? (
-          <EmptyState title="Waiting for the first step">The run is queued and will start shortly.</EmptyState>
-        ) : (
-          <div className="event-log" ref={logRef}>
-            {events.map((ev) => (
-              <div key={ev.id} className={`event-row level-${ev.level}`}>
-                <span className="event-time mono">{formatTime(ev.ts)}</span>
-                <span className="event-phase">{humanize(ev.phase)}</span>
-                <span className="event-msg">{ev.message}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
+      <AgentTeam run={run} events={events} />
     </div>
   );
 }

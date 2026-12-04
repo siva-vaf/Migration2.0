@@ -38,6 +38,7 @@ from app.reporting import (
     render_architecture_md,
     render_dependency_md,
     render_migration_report_md,
+    suggest_fixes,
     render_test_report_md,
     render_unresolved_md,
     report_json,
@@ -1390,6 +1391,7 @@ class Nodes:
             finished_at=finished,
             models_used=getattr(llm, "models_used", None),
         )
+        report.fix_suggestions = suggest_fixes(state, report)
         target_files = [
             f for f in state.get("target_files") or [] if (p.target / f).is_file()
         ]
@@ -1406,7 +1408,7 @@ class Nodes:
         reports = {
             "test_report.json": report_json(report),
             "test_report.md": render_test_report_md(report),
-            "migration_report.md": render_migration_report_md(state),
+            "migration_report.md": render_migration_report_md(state, report),
             "architecture_comparison.md": render_architecture_md(state),
             "dependency_changes.md": render_dependency_md(state, deps),
             "unresolved_issues.md": render_unresolved_md(state, report),

@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from app.schemas import (
     BaselineSection,
     CommandRecord,
+    FixSuggestion,
     IterationRecord,
     PerTestEntry,
     RejectedCommand,
@@ -110,6 +111,11 @@ def build_test_report(state: dict, *, overall_status: str, reasons: list[str], t
     )
 
 
+def _cell(value: object) -> str:
+    """Text safe inside a Markdown table cell (GFM allows an escaped pipe, even in code spans)."""
+    return str(value or "").replace("\n", " ").replace("|", "\\|")
+
+
 def _md_list(items: list[str], empty: str = "_None._") -> str:
     return "\n".join(f"- {i}" for i in items) if items else empty
 
@@ -195,7 +201,14 @@ def render_architecture_md(state: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_migration_report_md(state: dict) -> str:
+_STATUS_TEXT = {
+    "PASSED": "Passed: every test passed in the migrated project, with real test evidence.",
+    "PARTIALLY_VERIFIED": "Partially verified: everything that ran passed, but some evidence is missing.",
+    "FAILED": "Failed: the build failed or tests fail in the migrated project.",
+}
+
+
+def render_migration_report_md(state: dict, report: TestReport | None = None) -> str:
     plan = state.get("plan") or {}
     lines = [
         "# Migration report", "",
@@ -203,6 +216,14 @@ def render_migration_report_md(state: dict) -> str:
         f"- **Source stack:** {state.get('source_stack', '')}",
         f"- **Target stack:** {state.get('target_stack', '')}", "",
     ]
+    if report is not None:
+        t = report.target.totals
+        lines += ["## Result", f"**{_STATUS_TEXT.get(report.overall_status, report.overall_status)}**", ""]
+        lines += [f"- Build: {'succeeded' if report.target.build_ok else 'failed'}",
+                  f"- Tests: {t.passed} of {t.total} passed" + (f", {t.failed} failed" if t.failed else "")
+                  + (f", {t.errors} errors" if t.errors else "")]
+        lines += [f"- {r}" for r in report.status_reasons] + [""]
+        lines += render_fix_suggestions_md(report.fix_suggestions)
     arch = state.get("architecture_result") or {}
     if arch:
         lines += ["## Target blueprint summary", (arch.get("target_blueprint") or {}).get("summary", ""), ""]
@@ -212,8 +233,8 @@ def render_migration_report_md(state: dict) -> str:
         lines += ["## Shared interfaces contract (binding for every migrated file)",
                   f"Entry point: `{contract.get('entry_point') or '-'}`", "",
                   "| kind | name | file | signature / shape | usage rule |", "|---|---|---|---|---|"]
-        lines += [f"| {i.get('kind')} | `{i.get('name')}` | {i.get('file', '')} | `{i.get('signature', '')}` | "
-                  f"{(i.get('usage_rule') or '').replace('|', '/')} |" for i in contract.get("items") or []]
+        lines += [f"| {_cell(i.get('kind'))} | `{_cell(i.get('name'))}` | {_cell(i.get('file'))} | `{_cell(i.get('signature'))}` | "
+                  f"{_cell(i.get('usage_rule'))} |" for i in contract.get("items") or []]
         lines += ["", *[f"- {c}" for c in contract.get("conventions") or []], ""]
     if plan:
         lines += ["## Plan", "| id | action | source | target | depends on |", "|---|---|---|---|---|"]
@@ -243,6 +264,7 @@ def render_dependency_md(state: dict, deterministic: list[dict]) -> str:
 
 def render_unresolved_md(state: dict, report: TestReport) -> str:
     lines = ["# Unresolved issues", "", f"Overall status: **{report.overall_status}**", ""]
+    lines += render_fix_suggestions_md(report.fix_suggestions)
     failing = [p for p in report.per_test if p.target_result in ("failed", "error", "missing")]
     lines += ["## Failing or missing tests", _md_list([f"`{p.name}`: target {p.target_result} (baseline {p.baseline_result})" for p in failing]), ""]
     # Root causes describe the last FAILING iteration; once the final result has no failures they are history.
@@ -259,3 +281,187 @@ def render_unresolved_md(state: dict, report: TestReport) -> str:
 
 def report_json(report: TestReport) -> str:
     return json.dumps(report.model_dump(mode="json"), indent=2)
+
+
+# --------------------------------------------------------------------------- how to fix
+_CATEGORY_HELP: dict[str, tuple[str, list[str]]] = {
+    "migration_defect": (
+        "The migrated code is wrong",
+        [
+            "Open the Diff tab and compare the files listed here with the original.",
+            "Correct the code by hand, or start a new run with more repair rounds so the repair step can try again.",
+        ],
+    ),
+    "test_defect": (
+        "A generated test is wrong, not the migrated code",
+        [
+            "Open the generated test file listed here and check what it expects.",
+            "Fix or delete that test; your own original tests are the reference for correct behaviour.",
+        ],
+    ),
+    "source_defect": (
+        "The original project has the same problem",
+        [
+            "This test also fails (or cannot run) in the original project, so the migration did not cause it.",
+            "Fix it in the original project, or accept it as a known issue.",
+        ],
+    ),
+    "environment": (
+        "Something is missing in the environment",
+        [
+            "Install the missing package, service or tool (for example a database, a system library or an environment variable).",
+            "Run the test command locally in the migrated project to confirm, then start a new run.",
+        ],
+    ),
+    "missing_evidence": (
+        "The tests did not produce results",
+        [
+            "Check that the test command in the target runbook (Migration report > Target runbook) is right for this project.",
+            "Run it locally in the migrated project; if it needs extra setup, describe that in the technical document.",
+        ],
+    ),
+}
+
+
+def _model_error_steps(text: str) -> list[str]:
+    low = text.lower()
+    if any(k in low for k in ("api key", "api_key", "401", "403", "permission", "unauthenticated", "invalid key")):
+        return ["Open Settings > Models and check the API key (use Test connection).",
+                "Start a new run once the key works."]
+    if any(k in low for k in ("429", "quota", "rate limit", "resource_exhausted", "resource exhausted")):
+        return ["The model provider's quota or rate limit was reached. Wait for it to reset or raise the quota.",
+                "Or configure a secondary model in Settings > Models and enable the fallback, then start a new run."]
+    if any(k in low for k in ("timeout", "timed out", "deadline", "unavailable", "503", "500")):
+        return ["The model provider did not answer in time. This is usually temporary: start a new run.",
+                "If it keeps happening, enable the fallback model in Settings > Models."]
+    return ["Start a new run. If the same error comes back, check the model settings in Settings > Models."]
+
+
+def suggest_fixes(state: dict, report: TestReport) -> list[FixSuggestion]:
+    """Problems found in this run and how to solve them, built only from the run's own data."""
+    out: list[FixSuggestion] = []
+    error = str(state.get("error") or "")
+    if error:
+        model_problem = any(k in error.lower() for k in ("llm", "model", "gemini", "api", "quota", "429", "token"))
+        out.append(FixSuggestion(
+            severity="high",
+            title="The pipeline stopped early",
+            problem=error[:600],
+            steps=_model_error_steps(error) if model_problem else [
+                "The results are partial: everything produced before the error is in the ZIP.",
+                "Read the error above; if it names a file or command, check that first, then start a new run.",
+            ],
+        ))
+
+    target_run = state.get("target_run") or {}
+    if target_run and not report.target.build_ok:
+        step = target_run.get("failed_step") or {}
+        failed_cmd = next((c for c in reversed(report.commands_executed) if c.exit_code not in (0, None) or c.timed_out), None)
+        cmd = step.get("cmd") or (failed_cmd.cmd if failed_cmd else "")
+        log = failed_cmd.log if failed_cmd and failed_cmd.log else ""
+        out.append(FixSuggestion(
+            severity="high",
+            title="The migrated project does not build",
+            problem=f"`{cmd}` failed (exit {step.get('exit_code', failed_cmd.exit_code if failed_cmd else '?')})"
+                    + (" — it timed out" if failed_cmd and failed_cmd.timed_out else "") if cmd else "A setup or build step failed.",
+            steps=[
+                *([f"Read the log `reports/logs/{log}` in the downloaded ZIP to see the exact error."] if log else []),
+                "Most build failures are a missing or wrong dependency version: check Dependencies and the requirements/manifest file.",
+                f"Run `{cmd}` yourself in the migrated project, fix what it reports, then run the tests." if cmd
+                else "Run the setup and build commands yourself in the migrated project and fix what they report.",
+            ],
+        ))
+
+    still_failing = bool(target_run.get("failures")) or report.overall_status == "FAILED"
+    causes = (state.get("root_causes") or []) if still_failing else []
+    by_category: dict[str, list[dict]] = {}
+    for c in causes:
+        by_category.setdefault(c.get("category", ""), []).append(c)
+    for category, items in by_category.items():
+        title, steps = _CATEGORY_HELP.get(category, ("Unclassified failures", ["Run the failing tests locally and read the error."]))
+        files = sorted({f for c in items for f in c.get("suspected_files") or []})
+        explanations = [f"`{c.get('test_name')}`: {c.get('explanation')}" for c in items if c.get("explanation")]
+        out.append(FixSuggestion(
+            severity="high" if category in ("migration_defect", "environment") else "medium",
+            title=f"{title} ({len(items)} failing test{'s' if len(items) != 1 else ''})",
+            problem="; ".join(explanations)[:1500] or ", ".join(f"`{c.get('test_name')}`" for c in items[:10]),
+            steps=steps,
+            files=files[:20],
+        ))
+    classified = {c.get("test_name") for c in causes}
+    unexplained = [p for p in report.per_test if p.target_result in ("failed", "error") and p.name not in classified]
+    if unexplained:
+        out.append(FixSuggestion(
+            severity="high",
+            title=f"{len(unexplained)} test{'s' if len(unexplained) != 1 else ''} still fail{'s' if len(unexplained) == 1 else ''}",
+            problem=", ".join(f"`{p.name}`" for p in unexplained[:10]) + (" …" if len(unexplained) > 10 else ""),
+            steps=["Run these tests locally in the migrated project and read the error.",
+                   "Compare the code they test with the original in the Diff tab.",
+                   "Or start a new run with more repair rounds."],
+        ))
+    missing = [p for p in report.per_test if p.target_result == "missing"]
+    if missing:
+        out.append(FixSuggestion(
+            severity="high",
+            title=f"{len(missing)} original test{'s are' if len(missing) != 1 else ' is'} missing after migration",
+            problem=", ".join(f"`{p.name}`" for p in missing[:10]),
+            steps=["These tests passed or ran in the original project but were not found in the migrated one.",
+                   "Check whether the test files were renamed or removed, and restore them."],
+        ))
+
+    failed_files = [m for m in state.get("migration_records") or [] if m.get("status") == "failed"]
+    if failed_files:
+        out.append(FixSuggestion(
+            severity="high",
+            title=f"{len(failed_files)} file{'s' if len(failed_files) != 1 else ''} could not be migrated",
+            problem="; ".join(f"`{m.get('source_path')}`: {m.get('error', '')}" for m in failed_files[:5])[:1500],
+            steps=["These files were copied over unchanged, so they still use the old stack.",
+                   "Start a new run (the usual cause is a temporary model error), or migrate them by hand."],
+            files=[m.get("target_path") or m.get("source_path") or "" for m in failed_files[:20]],
+        ))
+
+    if report.rejected_commands:
+        out.append(FixSuggestion(
+            severity="medium",
+            title="Some commands were not allowed to run",
+            problem="; ".join(f"`{r.cmd}`: {r.reason}" for r in report.rejected_commands[:5]),
+            steps=["For safety only known build and test tools are run.",
+                   "Run these commands yourself in the migrated project if they are needed."],
+        ))
+
+    for text in report.limitations:
+        low = text.lower()
+        if "repair budget exhausted" in low:
+            out.append(FixSuggestion(severity="medium", title="Repair ran out of rounds", problem=text,
+                                     steps=["Start a new run with more repair rounds (Run again > Repair rounds)."]))
+        elif "token budget" in low:
+            out.append(FixSuggestion(severity="medium", title="The token budget ran out", problem=text,
+                                     steps=["Raise MIG_TOKEN_BUDGET in the backend .env, or migrate a smaller project, then start a new run."]))
+        elif "time budget" in low:
+            out.append(FixSuggestion(severity="medium", title="The run ran out of time", problem=text,
+                                     steps=["Raise MIG_JOB_TIME_BUDGET_S in the backend .env, then start a new run."]))
+        elif low.startswith("baseline unavailable"):
+            out.append(FixSuggestion(severity="medium", title="The original tests could not run", problem=text,
+                                     steps=["Without a baseline the result cannot be compared with the original behaviour.",
+                                            "Make sure the original project includes its dependency file and that its tests run with a standard command."]))
+        elif "no technical document" in low or "no extractable text" in low:
+            out.append(FixSuggestion(severity="low", title="No usable technical document", problem=text,
+                                     steps=["Add a text-based PDF that describes the target stack and conventions; it guides architecture, planning and migration."]))
+        elif "were modified by repair" in low:
+            out.append(FixSuggestion(severity="low", title="Files meant to stay unchanged were changed", problem=text,
+                                     steps=["Review those files in the Diff tab against the original."]))
+    return out
+
+
+def render_fix_suggestions_md(suggestions: list[FixSuggestion]) -> list[str]:
+    if not suggestions:
+        return ["## How to fix", "No problems were found that need action.", ""]
+    lines = ["## How to fix", ""]
+    for i, s in enumerate(suggestions, 1):
+        lines += [f"### {i}. {s.title} ({s.severity} priority)", ""]
+        if s.problem:
+            lines += [f"**Problem:** {s.problem}", ""]
+        if s.files:
+            lines += ["**Files:** " + ", ".join(f"`{f}`" for f in s.files), ""]
+        lines += [f"{n}. {step}" for n, step in enumerate(s.steps, 1)] + [""]
+    return lines
