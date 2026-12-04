@@ -1054,3 +1054,150 @@ input[type="range"] {
     grid-template-columns: 1fr;
   }
 }
+
+/* ------------------------------------------------------------------ syntax colours (VS Code Light+ / Dark+) */
+:root,
+[data-theme="light"] {
+  --code-bg: #ffffff;
+  --code-fg: #000000;
+  --code-line-no: #237893;
+  --code-line-hover: #f3f3f3;
+  --syn-keyword: #0000ff;
+  --syn-control: #af00db;
+  --syn-type: #267f99;
+  --syn-function: #795e26;
+  --syn-variable: #001080;
+  --syn-string: #a31515;
+  --syn-number: #098658;
+  --syn-comment: #008000;
+  --syn-regexp: #811f3f;
+  --syn-tag: #800000;
+  --syn-attr: #e50000;
+  --syn-json-key: #0451a5;
+  --syn-meta: #795e26;
+  --syn-section: #800000;
+}
+[data-theme="dark"] {
+  --code-bg: #1e1e1e;
+  --code-fg: #d4d4d4;
+  --code-line-no: #858585;
+  --code-line-hover: #2a2d2e;
+  --syn-keyword: #569cd6;
+  --syn-control: #c586c0;
+  --syn-type: #4ec9b0;
+  --syn-function: #dcdcaa;
+  --syn-variable: #9cdcfe;
+  --syn-string: #ce9178;
+  --syn-number: #b5cea8;
+  --syn-comment: #6a9955;
+  --syn-regexp: #d16969;
+  --syn-tag: #569cd6;
+  --syn-attr: #9cdcfe;
+  --syn-json-key: #9cdcfe;
+  --syn-meta: #dcdcaa;
+  --syn-section: #569cd6;
+}
+.split-main:has(.code-syntax),
+.split-main:has(.code-syntax) .viewer-body {
+  background: var(--code-bg);
+}
+.code-syntax {
+  color: var(--code-fg);
+  background: var(--code-bg);
+}
+.code-syntax .code-no {
+  color: var(--code-line-no);
+  opacity: 1;
+}
+.code-syntax tr:hover .code-line {
+  background: var(--code-line-hover);
+}
+.code-syntax .hljs-keyword,
+.code-syntax .hljs-literal,
+.code-syntax .hljs-selector-tag {
+  color: var(--syn-keyword);
+}
+.code-syntax .hljs-keyword.hljs-control {
+  color: var(--syn-control);
+}
+.code-syntax .hljs-built_in,
+.code-syntax .hljs-type,
+.code-syntax .hljs-title.class_,
+.code-syntax .hljs-title.class_.inherited__ {
+  color: var(--syn-type);
+}
+.code-syntax .hljs-title,
+.code-syntax .hljs-title.function_,
+.code-syntax .hljs-meta,
+.code-syntax .hljs-meta .hljs-keyword {
+  color: var(--syn-function);
+}
+.code-syntax .hljs-params,
+.code-syntax .hljs-variable,
+.code-syntax .hljs-property,
+.code-syntax .hljs-template-variable,
+.code-syntax .hljs-attr {
+  color: var(--syn-variable);
+}
+.code-syntax .hljs-string,
+.code-syntax .hljs-meta .hljs-string,
+.code-syntax .hljs-char,
+.code-syntax .hljs-template-tag {
+  color: var(--syn-string);
+}
+.code-syntax .hljs-subst {
+  color: var(--code-fg);
+}
+.code-syntax .hljs-number,
+.code-syntax .hljs-symbol,
+.code-syntax .hljs-bullet {
+  color: var(--syn-number);
+}
+.code-syntax .hljs-comment,
+.code-syntax .hljs-quote,
+.code-syntax .hljs-doctag {
+  color: var(--syn-comment);
+}
+.code-syntax .hljs-regexp,
+.code-syntax .hljs-link {
+  color: var(--syn-regexp);
+}
+.code-syntax .hljs-tag,
+.code-syntax .hljs-name,
+.code-syntax .hljs-selector-id,
+.code-syntax .hljs-selector-class {
+  color: var(--syn-tag);
+}
+.code-syntax .hljs-tag .hljs-attr,
+.code-syntax .hljs-selector-attr,
+.code-syntax .hljs-selector-pseudo {
+  color: var(--syn-attr);
+}
+.code-syntax .hljs-section,
+.code-syntax .hljs-strong {
+  color: var(--syn-section);
+  font-weight: 600;
+}
+.code-syntax .hljs-emphasis {
+  font-style: italic;
+}
+.code-syntax .hljs-deletion {
+  color: var(--syn-string);
+}
+.code-syntax .hljs-addition {
+  color: var(--syn-comment);
+}
+/* JSON keys get their own colour, as in VS Code */
+.code-syntax .language-json .hljs-attr,
+.code-syntax .hljs-attr:has(+ .hljs-punctuation) {
+  color: var(--syn-json-key);
+}
+.code-syntax .diff-empty {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--code-line-hover),
+    var(--code-line-hover) 4px,
+    var(--code-bg) 4px,
+    var(--code-bg) 8px
+  );
+}

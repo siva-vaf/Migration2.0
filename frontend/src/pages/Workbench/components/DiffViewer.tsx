@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { EmptyState, LoadingState } from "../../../components/ui/FeedbackStates";
 import { diffLines, foldUnchanged, sideBySide, splitLines, type SideCell, type SideRow } from "../../../lib/lineDiff";
+import { highlightLines } from "../../../lib/syntaxHighlight";
 import { useEditorPreferencesStore } from "../../../store/editorPreferencesStore";
 import { classNames } from "../../../utils/classNames";
 import type { FileDiff } from "../../Projects/types/projectTypes";
 import { languageOf } from "../workbenchPresentation";
 
-function Cell({ cell, side, kind }: { cell?: SideCell; side: "l" | "r"; kind: string }) {
+function Cell({ cell, side, kind, html }: { cell?: SideCell; side: "l" | "r"; kind: string; html: string[] }) {
   const tone =
     !cell ? "diff-empty" : kind === "equal" ? "" : side === "l" ? "diff-del" : "diff-add";
   return (
@@ -14,7 +15,8 @@ function Cell({ cell, side, kind }: { cell?: SideCell; side: "l" | "r"; kind: st
       <td className={classNames("code-no", tone)}>{cell?.no ?? ""}</td>
       <td className={classNames("code-line", tone)}>
         {cell && kind !== "equal" && <span className="diff-sign">{side === "l" ? "−" : "+"}</span>}
-        {cell?.text || " "}
+        {/* highlight.js escapes the source, so this HTML only contains its own <span> tags */}
+        <span dangerouslySetInnerHTML={{ __html: (cell && html[cell.no - 1]) || " " }} />
       </td>
     </>
   );
@@ -23,6 +25,9 @@ function Cell({ cell, side, kind }: { cell?: SideCell; side: "l" | "r"; kind: st
 export default function DiffViewer({ diff, loading }: { diff: FileDiff | null; loading?: boolean }) {
   const { fontSize, wordWrap } = useEditorPreferencesStore();
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
+
+  const leftHtml = useMemo(() => (diff ? highlightLines(diff.source_text ?? "", diff.path) : []), [diff]);
+  const rightHtml = useMemo(() => (diff ? highlightLines(diff.target_text ?? "", diff.path) : []), [diff]);
 
   const rows = useMemo<SideRow[]>(() => {
     if (!diff) return [];
@@ -52,7 +57,7 @@ export default function DiffViewer({ diff, loading }: { diff: FileDiff | null; l
         <span>Migrated</span>
       </div>
       <div className="viewer-body">
-        <div className={classNames("code diff", wordWrap && "code-wrap")} style={{ fontSize }}>
+        <div className={classNames("code code-syntax diff", wordWrap && "code-wrap")} style={{ fontSize }}>
           <table>
             <colgroup>
               <col className="col-no" />
@@ -72,8 +77,8 @@ export default function DiffViewer({ diff, loading }: { diff: FileDiff | null; l
                   </tr>
                 ) : (
                   <tr key={i}>
-                    <Cell cell={row.left} side="l" kind={row.kind} />
-                    <Cell cell={row.right} side="r" kind={row.kind} />
+                    <Cell cell={row.left} side="l" kind={row.kind} html={leftHtml} />
+                    <Cell cell={row.right} side="r" kind={row.kind} html={rightHtml} />
                   </tr>
                 )
               )}
