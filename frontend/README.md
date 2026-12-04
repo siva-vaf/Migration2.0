@@ -1,4 +1,4 @@
-# StackShift — Frontend
+# StackShift AI — Frontend
 
 React + TypeScript (Vite) workbench for the backend in [`../backend`](../backend/README.md). Orange theme, light and dark.
 
