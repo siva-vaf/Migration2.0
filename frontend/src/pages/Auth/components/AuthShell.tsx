@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ThemeSwitch } from "../../../components/layout/AppHeader";
+import { ThemeSwitch } from "../../../components/layout/ThemeSwitch";
 import Icon from "../../../components/ui/Icon";
 import TechIcon, { type TechName } from "../../../components/ui/TechIcon";
 import { brandAssets } from "../../../config/brandAssets";

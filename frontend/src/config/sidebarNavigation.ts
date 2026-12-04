@@ -8,7 +8,7 @@ export interface SidebarLink {
 }
 
 export const sidebarNavigation: SidebarLink[] = [
-  { label: "Projects", to: routePaths.dashboard, icon: "home" },
+  { label: "Projects", to: routePaths.dashboard, icon: "folder" },
   { label: "New project", to: routePaths.newProject, icon: "plus" },
   { label: "Settings", to: routePaths.settings, icon: "settings" },
   { label: "Profile", to: routePaths.profile, icon: "user" },

@@ -13,6 +13,7 @@ import "./styles/page.css";
 import "./styles/migrations.css";
 import "./styles/auth.css";
 import "./styles/workbench.css";
+import "./styles/dashboard.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
