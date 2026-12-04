@@ -7,20 +7,17 @@ import type { AuthProviders } from "../types/authTypes";
 
 const STAGES = ["Discovery", "Planning", "Migration", "Tests", "Repair"];
 const TARGET_CODE = '@router.post(\n  "/orders")';
-const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /** Looping illustration of a migration: source code flows into the target while the stages advance. */
 function MigrationDemo() {
-  const [stage, setStage] = useState(reducedMotion() ? STAGES.length - 1 : 0);
-  const [typed, setTyped] = useState(reducedMotion() ? TARGET_CODE.length : 0);
+  const [stage, setStage] = useState(0);
+  const [typed, setTyped] = useState(0);
 
   useEffect(() => {
-    if (reducedMotion()) return;
     const timer = window.setInterval(() => setStage((s) => (s + 1) % (STAGES.length + 1)), 1400);
     return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (reducedMotion()) return;
     if (stage === 0) setTyped(0);
     const timer = window.setInterval(() => setTyped((n) => Math.min(TARGET_CODE.length, n + 1)), 70);
     return () => window.clearInterval(timer);

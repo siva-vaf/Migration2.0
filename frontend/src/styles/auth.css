@@ -321,7 +321,20 @@
 @media (max-width: 900px) {
   .auth-demo { display: none; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .auth-hero *,
-  .auth-hero::after { animation: none !important; transition: none !important; }
+/* moving shine on the progress bar */
+.auth-demo-bar {
+  position: relative;
+  overflow: hidden;
+}
+.auth-demo-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 170, 110, 0.9), transparent);
+  animation: auth-shine 1.6s linear infinite;
+}
+@keyframes auth-shine {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(260%); }
 }
