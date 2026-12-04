@@ -22,7 +22,7 @@ export function statusOf(run: RunSummary | null): StatusView {
   return { tone: "neutral", icon: "checkCircle", label: "Completed" };
 }
 
-export default function ProjectStatus({ run }: { run: RunSummary | null }) {
+export default function MigrationStatus({ run }: { run: RunSummary | null }) {
   const s = statusOf(run);
   return (
     <span className={classNames("p-status", `p-status-${s.tone}`)}>

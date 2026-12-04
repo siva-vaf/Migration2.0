@@ -26,6 +26,10 @@ const PATHS = {
   pipeline: "M4 6h4v4H4zM16 14h4v4h-4zM8 8h4a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2",
   chevronRight: "M9 6l6 6-6 6",
   chevronDown: "M6 9l6 6 6-6",
+  chevronUp: "M6 15l6-6 6 6",
+  folderCode:
+    "M4 20h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-8.5l-2-2H4a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1zM10 11l-2 2.5 2 2.5M14 11l2 2.5-2 2.5",
+  moreHorizontal: "M5 12h.01M12 12h.01M19 12h.01",
   chevronLeft: "M15 6l-6 6 6 6",
   key: "M15 7a4 4 0 1 1-3.9 4.9L3 20v-3h3v-3h3l1.1-1.1A4 4 0 0 1 15 7zM16 9h.01",
   beaker: "M9 3h6M10 3v6L4 19a1 1 0 0 0 .9 1.5h14.2A1 1 0 0 0 20 19l-6-10V3M7 14h10",
@@ -56,7 +60,17 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
-export default function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }) {
+export default function Icon({
+  name,
+  size = 16,
+  className,
+  strokeWidth = 2,
+}: {
+  name: IconName;
+  size?: number;
+  className?: string;
+  strokeWidth?: number;
+}) {
   return (
     <svg
       className={className}
@@ -65,7 +79,7 @@ export default function Icon({ name, size = 16, className }: { name: IconName; s
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
