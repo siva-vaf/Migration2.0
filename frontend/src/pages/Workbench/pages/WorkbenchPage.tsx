@@ -67,6 +67,7 @@ export default function WorkbenchPage() {
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
+  const [diffScope, setDiffScope] = useState<"all" | "changed">("all");
 
   const runId = search.get("run") ?? runs[0]?.id ?? null;
   const active = isRunActive(run);
@@ -202,6 +203,7 @@ export default function WorkbenchPage() {
     [runFiles]
   );
   const changed = useMemo(() => (runFiles ?? []).filter((f) => f.change !== "unchanged"), [runFiles]);
+  const diffItems = useMemo(() => (runFiles ?? []).map((f) => ({ path: f.path, change: f.change })), [runFiles]);
 
   const onStarted = (started: RunSummary) => {
     setStartOpen(false);
@@ -371,30 +373,51 @@ export default function WorkbenchPage() {
         ) : (
           <div className="split">
             <aside className="split-side">
-              <div className="changed-list">
-                {runFiles === null ? (
-                  <LoadingState />
-                ) : changed.length === 0 ? (
-                  <p className="muted small">No files changed.</p>
-                ) : (
-                  changed.map((f) => (
-                    <button
-                      key={f.path}
-                      className={classNames("changed-row", diffPath === f.path && "on")}
-                      onClick={() => setDiffPath(f.path)}
-                      title={f.path}
-                    >
-                      <span className={`tree-change tone-${f.change === "added" ? "ok" : f.change === "deleted" ? "bad" : "warn"}`}>
-                        {f.change[0].toUpperCase()}
-                      </span>
-                      <span className="changed-path">{f.path}</span>
-                      <span className="changed-stats small">
-                        <span className="text-ok">+{f.additions}</span> <span className="text-bad">−{f.deletions}</span>
-                      </span>
-                    </button>
-                  ))
-                )}
+              <div className="segmented segmented-block" role="group" aria-label="Files to show">
+                <button className={classNames(diffScope === "all" && "on")} aria-pressed={diffScope === "all"} onClick={() => setDiffScope("all")}>
+                  All files
+                </button>
+                <button
+                  className={classNames(diffScope === "changed" && "on")}
+                  aria-pressed={diffScope === "changed"}
+                  onClick={() => setDiffScope("changed")}
+                >
+                  Changed{runFiles ? ` (${changed.length})` : ""}
+                </button>
               </div>
+              {runFiles === null ? (
+                <LoadingState />
+              ) : diffScope === "all" ? (
+                <FileExplorer items={diffItems} selected={diffPath} onSelect={setDiffPath} />
+              ) : (
+                <div className="changed-list">
+                  {changed.length === 0 ? (
+                    <p className="muted small changed-empty">No files changed.</p>
+                  ) : (
+                    changed.map((f) => (
+                      <button
+                        key={f.path}
+                        className={classNames("changed-row", diffPath === f.path && "on")}
+                        onClick={() => setDiffPath(f.path)}
+                        title={f.path}
+                      >
+                        <span className={`tree-change tone-${f.change === "added" ? "ok" : f.change === "deleted" ? "bad" : "warn"}`}>
+                          {f.change[0].toUpperCase()}
+                        </span>
+                        <span className="changed-path">{f.path}</span>
+                        <span className="changed-stats small">
+                          <span className="text-ok">+{f.additions}</span> <span className="text-bad">−{f.deletions}</span>
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+              {runFiles && (
+                <div className="split-side-foot small muted">
+                  {runFiles.length} files · {changed.length} changed
+                </div>
+              )}
             </aside>
             <section className="split-main">
               <DiffViewer key={diffPath ?? ""} diff={diff} loading={diffLoading} />
