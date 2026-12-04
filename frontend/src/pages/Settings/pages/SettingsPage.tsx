@@ -10,12 +10,14 @@ import { useToast } from "../../../context/ToastContext";
 import { useEditorPreferencesStore } from "../../../store/editorPreferencesStore";
 import { classNames } from "../../../utils/classNames";
 import { settingsApi } from "../api/settingsApi";
-import ModelSlotCard from "../components/ModelSlotCard";
+import ModelConfigurationCard from "../components/ModelConfigurationCard";
+import ModelExecutionFlow from "../components/ModelExecutionFlow";
+import SettingsTabs, { panelId, tabId, type SettingsTab } from "../components/SettingsTabs";
 import type { ModelSlots, Preferences } from "../types/settingsTypes";
 
 type Tab = "models" | "appearance" | "editor";
-const TABS: { key: Tab; label: string; icon: IconName }[] = [
-  { key: "models", label: "Models", icon: "sparkles" },
+const TABS: SettingsTab<Tab>[] = [
+  { key: "models", label: "AI Models", icon: "cpu" },
   { key: "appearance", label: "Appearance", icon: "sun" },
   { key: "editor", label: "Editor & runs", icon: "code" },
 ];
@@ -26,7 +28,8 @@ const THEMES: { value: ThemePreference; label: string; icon: IconName }[] = [
 
 export default function SettingsPage() {
   const [search, setSearch] = useSearchParams();
-  const tab = (search.get("tab") as Tab | null) ?? "models";
+  const requested = search.get("tab") as Tab | null;
+  const tab: Tab = TABS.some((t) => t.key === requested) ? (requested as Tab) : "models";
   const { showToast } = useToast();
   const { preference, setPreference } = useTheme();
   const editor = useEditorPreferencesStore();
@@ -65,76 +68,80 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="page page-narrow">
-      <div className="page-head">
+    <div className="page-full settings-page">
+      <header className="dash-head">
         <div>
           <h1>Settings</h1>
-          <p className="muted">Models used by the migration pipeline, and how the workbench looks.</p>
+          <p>Manage AI models, workspace appearance and execution preferences.</p>
         </div>
-      </div>
+      </header>
 
-      <nav className="tabs" role="tablist">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            role="tab"
-            aria-selected={tab === t.key}
-            className={classNames("tab", tab === t.key && "on")}
-            onClick={() => setSearch({ tab: t.key }, { replace: true })}
-          >
-            <Icon name={t.icon} />
-            {t.label}
-          </button>
-        ))}
-      </nav>
+      <SettingsTabs tabs={TABS} active={tab} onSelect={(key) => setSearch({ tab: key }, { replace: true })} />
 
-      {error && <Alert>{error}</Alert>}
+      <div className="settings-panel" role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)}>
+        {error && <Alert>{error}</Alert>}
 
-      {tab === "models" &&
-        (slots ? (
-          <>
-            <ModelSlotCard slot="primary" config={slots.primary} onChange={(c) => setSlots((s) => s && { ...s, primary: c })} />
-            <ModelSlotCard
-              slot="secondary"
-              config={slots.secondary}
-              onChange={(c) => setSlots((s) => s && { ...s, secondary: c })}
-            />
-          </>
-        ) : (
-          <LoadingState />
-        ))}
+        {tab === "models" && (
+          <section className="settings-section" aria-labelledby="model-config-title">
+            <div className="settings-section-head">
+              <h2 id="model-config-title">Model configuration</h2>
+              <p>Configure the AI models used by your application migration pipeline.</p>
+            </div>
+            {slots ? (
+              <>
+                <div className="mcards">
+                  <ModelConfigurationCard slot="primary" config={slots.primary} onChange={(c) => setSlots((s) => s && { ...s, primary: c })} />
+                  <ModelConfigurationCard
+                    slot="secondary"
+                    config={slots.secondary}
+                    onChange={(c) => setSlots((s) => s && { ...s, secondary: c })}
+                  />
+                </div>
+                <ModelExecutionFlow slots={slots} />
+              </>
+            ) : (
+              !error && <LoadingState />
+            )}
+          </section>
+        )}
 
-      {tab === "appearance" && (
-        <Card title="Theme">
-          <div className="theme-cards">
-            {THEMES.map((t) => (
-              <button
-                key={t.value}
-                className={classNames("theme-card", `theme-card-${t.value}`, preference === t.value && "on")}
-                onClick={() => chooseTheme(t.value)}
-                aria-pressed={preference === t.value}
-              >
-                <span className="theme-card-preview">
-                  <span />
-                  <span />
-                  <span />
-                </span>
-                <span className="theme-card-label">
-                  <Icon name={t.icon} />
-                  {t.label}
-                </span>
-              </button>
-            ))}
+        {tab === "appearance" && (
+          <div className="settings-narrow">
+            <Card title="Theme">
+              <div className="theme-cards">
+                {THEMES.map((t) => (
+                  <button
+                    key={t.value}
+                    className={classNames("theme-card", `theme-card-${t.value}`, preference === t.value && "on")}
+                    onClick={() => chooseTheme(t.value)}
+                    aria-pressed={preference === t.value}
+                  >
+                    <span className="theme-card-preview">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                    <span className="theme-card-label">
+                      <Icon name={t.icon} />
+                      {t.label}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </Card>
           </div>
-        </Card>
-      )}
+        )}
 
-      {tab === "editor" &&
-        (prefs ? (
-          <EditorSettings prefs={prefs} saving={saving} onSave={savePrefs} onSaved={() => showToast("Preferences saved", "success")} />
-        ) : (
-          <LoadingState />
-        ))}
+        {tab === "editor" && (
+          <div className="settings-narrow">
+            {prefs ? (
+              <EditorSettings prefs={prefs} saving={saving} onSave={savePrefs} onSaved={() => showToast("Preferences saved", "success")} />
+            ) : (
+              <LoadingState />
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

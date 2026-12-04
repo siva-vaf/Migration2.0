@@ -1,4 +1,4 @@
-// Gemini models suggested in Settings → Models. Any other model id can still be typed in.
+// Gemini models suggested in Settings → AI Models. Any other model id can still be typed in.
 export interface AiModelOption {
   id: string;
   label: string;
@@ -13,3 +13,16 @@ export const aiModelSourceOptions: AiModelOption[] = [
 
 export const MAX_REPAIR_ITERATIONS = 6; // backend MIG_MAX_REPAIR_ITERATIONS_CAP default
 export const DEFAULT_REPAIR_ITERATIONS = 3;
+
+/** Model providers the backend accepts (ModelConfigIn.provider). Gemini is the only one today. */
+export interface AiProviderOption {
+  id: "gemini";
+  label: string;
+  icon: "gemini";
+  models: AiModelOption[];
+  keyPlaceholder: string;
+}
+
+export const aiProviderOptions: AiProviderOption[] = [
+  { id: "gemini", label: "Google Gemini", icon: "gemini", models: aiModelSourceOptions, keyPlaceholder: "Paste your Gemini API key" },
+];

@@ -1,4 +1,4 @@
-// Model slot choice (primary / secondary from Settings), fallback switch and repair rounds.
+// Model slot choice (primary / fallback from Settings), fallback switch and repair rounds.
 import { Link } from "react-router-dom";
 import { Alert } from "../../../components/ui/FeedbackStates";
 import Icon from "../../../components/ui/Icon";
@@ -9,7 +9,7 @@ import { formatDateTime } from "../../../utils/formatters";
 import type { ModelSlot, ModelSlots } from "../../Settings/types/settingsTypes";
 import type { StartRunOptions } from "../types/projectTypes";
 
-const SLOT_LABEL: Record<ModelSlot, string> = { primary: "Primary model", secondary: "Secondary model" };
+const SLOT_LABEL: Record<ModelSlot, string> = { primary: "Primary model", secondary: "Fallback model" };
 
 export default function RunOptionsFields({
   slots,
@@ -24,7 +24,7 @@ export default function RunOptionsFields({
   if (configured.length === 0) {
     return (
       <Alert tone="warn" title="No model configured">
-        Add your primary model and its API key in <Link to={`${routePaths.settings}?tab=models`}>Settings → Models</Link>{" "}
+        Add your primary model and its API key in <Link to={`${routePaths.settings}?tab=models`}>Settings → AI Models</Link>{" "}
         first. Keys are stored encrypted and used only while a migration runs.
       </Alert>
     );

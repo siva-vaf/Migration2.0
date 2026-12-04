@@ -23,7 +23,7 @@ export default function RegisterPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // New accounts continue to Settings → Models to add their API key.
+  // New accounts continue to Settings → AI Models to add their API key.
   const [registered, setRegistered] = useState(false);
   const modelsPath = `${routePaths.settings}?tab=models`;
   if (hasValidSession({ token, expiresAt })) return <Navigate to={registered ? modelsPath : routePaths.dashboard} replace />;

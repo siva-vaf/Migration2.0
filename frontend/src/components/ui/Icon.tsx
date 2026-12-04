@@ -27,6 +27,8 @@ const PATHS = {
   chevronRight: "M9 6l6 6-6 6",
   chevronDown: "M6 9l6 6 6-6",
   chevronUp: "M6 15l6-6 6 6",
+  cpu: "M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z",
+  info: "M12 16v-4M12 8h.01M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z",
   folderCode:
     "M4 20h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-8.5l-2-2H4a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1zM10 11l-2 2.5 2 2.5M14 11l2 2.5-2 2.5",
   moreHorizontal: "M5 12h.01M12 12h.01M19 12h.01",

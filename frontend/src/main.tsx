@@ -14,6 +14,7 @@ import "./styles/migrations.css";
 import "./styles/auth.css";
 import "./styles/workbench.css";
 import "./styles/dashboard.css";
+import "./styles/settings.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
