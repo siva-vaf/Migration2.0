@@ -20,6 +20,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.graph.nodes import Nodes
 from app.graph.state import JobContext, MigrationState
+from app.llm.base import LLMError
 from app.schemas import REPAIRABLE_CATEGORIES
 from app.security import redact
 
@@ -62,9 +63,9 @@ def _wrap(
         except (
             Exception
         ) as exc:  # noqa: BLE001 - every failure is routed to the fail node
-            message = redact(
-                f"{name} failed: {type(exc).__name__}: {exc}", *ctx.secrets
-            )[:4000]
+            # Model errors already read as sentences; other exceptions keep their type for debugging.
+            detail = str(exc) if isinstance(exc, LLMError) else f"{type(exc).__name__}: {exc}"
+            message = redact(f"{name} failed: {detail}", *ctx.secrets)[:4000]
             logger.error("job %s: %s", ctx.job_id, message)
             ctx.store.update_status(ctx.job_id, add_error=message)
             ctx.event(name, message, "error")

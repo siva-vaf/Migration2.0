@@ -174,3 +174,23 @@ def test_both_models_failing_the_same_way_is_said_once() -> None:
     with pytest.raises(LLMCredentialsError) as info:
         llm.validate_credentials()
     assert str(info.value) == "Primary and fallback model: Gemini quota reached for m."
+
+
+def test_same_model_failing_the_same_way_during_a_run_is_said_once() -> None:
+    from pydantic import BaseModel
+
+    from app.llm.base import LLMError
+    from app.llm.fake import FakeLLMClient
+    from app.llm.fallback import FallbackLLMClient
+
+    class Down(FakeLLMClient):
+        def _generate(self, **_: object):
+            raise LLMError("Gemini quota reached for m.")
+
+    class Out(BaseModel):
+        ok: bool
+
+    llm = FallbackLLMClient(Down({}, model="m"), Down({}, model="m"), token_budget=1000)
+    with pytest.raises(LLMError) as info:
+        llm.generate_json(agent="discovery", system="s", prompt="p", schema=Out)
+    assert str(info.value) == "Primary and fallback model: Gemini quota reached for m."

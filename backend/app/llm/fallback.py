@@ -95,6 +95,8 @@ class FallbackLLMClient(LLMClient):
         try:
             return self.fallback._generate(system=system, prompt=prompt, schema=schema, meta=meta)
         except LLMError as exc:
+            if self._same_model and str(exc) == self.switch_reason:  # e.g. two keys, one Google project quota
+                raise LLMError(f"Primary and fallback model: {exc}") from None
             raise LLMError(f"{self._fallback_label} also failed: {exc} "
                            f"(primary: {self.switch_reason[:300]})") from None
 
