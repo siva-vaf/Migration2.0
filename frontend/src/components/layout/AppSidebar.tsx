@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { brandAssets } from "../../config/brandAssets";
 import { sidebarNavigation } from "../../config/sidebarNavigation";
 import { runDotTone } from "../../pages/Workbench/workbenchPresentation";
@@ -13,6 +13,7 @@ import UserAvatar from "../ui/UserAvatar";
 const RECENT_COUNT = 6;
 
 export default function AppSidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const { pathname } = useLocation();
   const projects = useProjectsStore((s) => s.projects);
   const loaded = useProjectsStore((s) => s.loaded);
   const refresh = useProjectsStore((s) => s.refresh);
@@ -56,7 +57,9 @@ export default function AppSidebar({ collapsed, onToggle }: { collapsed: boolean
               to={link.to}
               end
               title={collapsed ? link.label : undefined}
-              className={({ isActive }) => classNames("sb-link", isActive && "active")}
+              className={({ isActive }) =>
+                classNames("sb-link", (isActive || link.alsoActiveOn?.includes(pathname)) && "active")
+              }
             >
               <Icon name={link.icon} size={16} />
               <span className="sb-label">{link.label}</span>

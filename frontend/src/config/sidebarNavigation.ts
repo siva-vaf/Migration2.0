@@ -5,11 +5,13 @@ export interface SidebarLink {
   label: string;
   to: string;
   icon: IconName;
+  /** Other paths on which this link shows as active. */
+  alsoActiveOn?: string[];
 }
 
 export const sidebarNavigation: SidebarLink[] = [
-  { label: "Projects", to: routePaths.dashboard, icon: "folder" },
-  { label: "New project", to: routePaths.newProject, icon: "plus" },
+  // New projects are started from the dashboard ("+ New project" and the migration cards).
+  { label: "Projects", to: routePaths.dashboard, icon: "folder", alsoActiveOn: [routePaths.newProject] },
   { label: "Settings", to: routePaths.settings, icon: "settings" },
   { label: "Profile", to: routePaths.profile, icon: "user" },
 ];
