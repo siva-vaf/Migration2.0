@@ -24,7 +24,8 @@ export interface ModelTestResult {
 }
 
 export interface Preferences {
-  theme: ThemePreference;
+  /** The server also accepts "system" (older settings); the UI maps it to light or dark. */
+  theme: ThemePreference | "system";
   editor_font_size: number;
   editor_word_wrap: boolean;
   default_max_repair_iterations: number;

@@ -22,7 +22,6 @@ const TABS: { key: Tab; label: string; icon: IconName }[] = [
 const THEMES: { value: ThemePreference; label: string; icon: IconName }[] = [
   { value: "light", label: "Light", icon: "sun" },
   { value: "dark", label: "Dark", icon: "moon" },
-  { value: "system", label: "System", icon: "monitor" },
 ];
 
 export default function SettingsPage() {

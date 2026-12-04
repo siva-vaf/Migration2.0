@@ -1,34 +1,37 @@
 import { Link, useNavigate } from "react-router-dom";
-import { useTheme, type ThemePreference } from "../../context/ThemeContext";
+import { useTheme } from "../../context/ThemeContext";
+import { settingsApi } from "../../pages/Settings/api/settingsApi";
 import { routePaths } from "../../routes/routePaths";
 import { useAuthStore } from "../../store/authStore";
 import { useProjectsStore } from "../../store/projectsStore";
-import { classNames } from "../../utils/classNames";
-import Icon, { type IconName } from "../ui/Icon";
+import Icon from "../ui/Icon";
 import UserAvatar from "../ui/UserAvatar";
 
-const THEME_OPTIONS: { value: ThemePreference; icon: IconName; label: string }[] = [
-  { value: "light", icon: "sun", label: "Light" },
-  { value: "dark", icon: "moon", label: "Dark" },
-  { value: "system", icon: "monitor", label: "System" },
-];
-
-export function ThemeSwitch() {
-  const { preference, setPreference } = useTheme();
+/**
+ * One button: shows the moon in light mode (switch to dark) and the sun in dark mode.
+ * With `saveToAccount`, the choice is also stored in the user's preferences.
+ */
+export function ThemeSwitch({ saveToAccount = false }: { saveToAccount?: boolean }) {
+  const { preference, toggle } = useTheme();
+  const next = preference === "dark" ? "light" : "dark";
+  const onClick = () => {
+    toggle();
+    if (saveToAccount) {
+      settingsApi
+        .preferences()
+        .then((prefs) => settingsApi.savePreferences({ ...prefs, theme: next }))
+        .catch(() => undefined); // the local choice still applies
+    }
+  };
   return (
-    <div className="theme-switch" role="group" aria-label="Theme">
-      {THEME_OPTIONS.map((opt) => (
-        <button
-          key={opt.value}
-          className={classNames(preference === opt.value && "on")}
-          onClick={() => setPreference(opt.value)}
-          title={opt.label}
-          aria-pressed={preference === opt.value}
-        >
-          <Icon name={opt.icon} />
-        </button>
-      ))}
-    </div>
+    <button
+      className="theme-toggle"
+      onClick={onClick}
+      title={`Switch to ${next} mode`}
+      aria-label={`Switch to ${next} mode`}
+    >
+      <Icon name={preference === "dark" ? "sun" : "moon"} size={17} />
+    </button>
   );
 }
 
@@ -44,7 +47,7 @@ export default function AppHeader() {
 
   return (
     <header className="app-header">
-      <ThemeSwitch />
+      <ThemeSwitch saveToAccount />
       {user && (
         <Link to={routePaths.profile} className="user-chip" title="Profile">
           <UserAvatar user={user} size={28} />
