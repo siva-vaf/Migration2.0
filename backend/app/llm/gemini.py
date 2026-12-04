@@ -1,0 +1,132 @@
+"""Gemini implementation of :class:`LLMClient` using the ``google-genai`` SDK.
+
+The API key is held only on this object (in memory). It is never logged; any
+exception text is redacted before being re-raised.
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+import re
+import time
+from typing import Any
+
+from pydantic import BaseModel
+
+from app.llm.base import LLMClient, LLMCredentialsError, LLMError, RawResponse
+from app.security import redact
+
+logger = logging.getLogger(__name__)
+RETRYABLE_CODES = frozenset({408, 429, 500, 502, 503, 504})
+CREDENTIAL_CODES = frozenset({400, 401, 403, 404})
+MAX_USEFUL_RETRY_DELAY_S = 120.0
+_RETRY_DELAY_RE = re.compile(r"retryDelay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)s")
+
+
+def server_retry_delay_s(exc: BaseException) -> float:
+    """Retry delay the API asks for (google.rpc.RetryInfo), or 0 if none is given."""
+    details = getattr(exc, "details", None) or {}
+    try:
+        for item in (details.get("error", details) or {}).get("details", []) or []:
+            if "RetryInfo" in str(item.get("@type", "")):
+                return float(str(item.get("retryDelay", "0s")).rstrip("s") or 0)
+    except (AttributeError, TypeError, ValueError):
+        pass
+    match = _RETRY_DELAY_RE.search(str(exc))
+    return float(match.group(1)) if match else 0.0
+
+
+class GeminiClient(LLMClient):
+    """Structured-output Gemini client with backoff on 429/5xx."""
+
+    def __init__(
+        self,
+        model: str,
+        api_key: str,
+        *,
+        token_budget: int,
+        json_retries: int = 2,
+        max_retries: int = 5,
+        temperature: float = 0.2,
+        backoff_base_s: float = 1.0,
+    ) -> None:
+        super().__init__(model, token_budget=token_budget, json_retries=json_retries)
+        from google import genai
+        from google.genai import errors, types
+
+        self._types = types
+        self._errors = errors
+        self._api_key = api_key
+        self._client = genai.Client(api_key=api_key)
+        self.max_retries = max_retries
+        self.temperature = temperature
+        self.backoff_base_s = backoff_base_s
+
+    def _safe(self, exc: BaseException) -> str:
+        return redact(f"{type(exc).__name__}: {exc}", self._api_key)
+
+    def _call(self, contents: str, config: Any) -> Any:
+        """Call ``generate_content`` with exponential backoff on transient errors."""
+        attempt = 0
+        while True:
+            try:
+                return self._client.models.generate_content(model=self.model, contents=contents, config=config)
+            except self._errors.APIError as exc:
+                code = getattr(exc, "code", None)
+                if code == 429 and server_retry_delay_s(exc) > MAX_USEFUL_RETRY_DELAY_S:
+                    # e.g. a daily quota: retrying now only burns time (and possibly more quota)
+                    raise LLMError(f"quota exhausted (server asks to retry in {server_retry_delay_s(exc):.0f}s): "
+                                   + self._safe(exc)) from None
+                if code in RETRYABLE_CODES and attempt < self.max_retries:
+                    delay = self.backoff_base_s * (2**attempt) + random.uniform(0, self.backoff_base_s)
+                    logger.warning("gemini transient error code=%s, retry %d in %.1fs", code, attempt + 1, delay)
+                    time.sleep(delay)
+                    attempt += 1
+                    continue
+                if code in CREDENTIAL_CODES:
+                    raise LLMCredentialsError(self._safe(exc)) from None
+                raise LLMError(self._safe(exc)) from None
+            except (ConnectionError, TimeoutError, OSError) as exc:
+                if attempt < self.max_retries:
+                    time.sleep(self.backoff_base_s * (2**attempt))
+                    attempt += 1
+                    continue
+                raise LLMError(self._safe(exc)) from None
+            except Exception as exc:  # noqa: BLE001 - SDK/httpx errors; never leak the key
+                if type(exc).__module__.startswith("httpx") and attempt < self.max_retries:
+                    time.sleep(self.backoff_base_s * (2**attempt))
+                    attempt += 1
+                    continue
+                raise LLMError(self._safe(exc)) from None
+
+    def _generate(self, *, system: str, prompt: str, schema: type[BaseModel], meta: dict[str, Any]) -> RawResponse:
+        config = self._types.GenerateContentConfig(
+            system_instruction=system,
+            response_mime_type="application/json",
+            response_schema=schema,
+            temperature=self.temperature,
+        )
+        response = self._call(prompt, config)
+        usage = getattr(response, "usage_metadata", None)
+        prompt_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
+        total = int(getattr(usage, "total_token_count", 0) or 0)
+        completion = max(0, total - prompt_tokens) or int(getattr(usage, "candidates_token_count", 0) or 0)
+        try:
+            text = response.text or ""
+        except Exception:  # noqa: BLE001 - blocked/empty candidates
+            text = ""
+        return RawResponse(text=text, prompt_tokens=prompt_tokens, completion_tokens=completion)
+
+    def validate_credentials(self) -> None:
+        """Tiny call to confirm the key and model are valid."""
+        config = self._types.GenerateContentConfig(temperature=0.0, max_output_tokens=16)
+        try:
+            response = self._call("Reply with the single word: ok", config)
+        except LLMCredentialsError:
+            raise
+        except LLMError as exc:
+            raise LLMCredentialsError(str(exc)) from None
+        usage = getattr(response, "usage_metadata", None)
+        self.usage.add(int(getattr(usage, "prompt_token_count", 0) or 0),
+                       int(getattr(usage, "candidates_token_count", 0) or 0))

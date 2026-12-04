@@ -1,0 +1,52 @@
+import { backendHttpClient } from "../../../lib/backendHttpClient";
+import type {
+  DashboardStats,
+  FileContent,
+  FileChange,
+  FileDiff,
+  NewProjectFields,
+  Project,
+  Run,
+  RunEvent,
+  RunReport,
+  RunSummary,
+  RunTestResult,
+  SourceFile,
+  StartRunOptions,
+} from "../types/projectTypes";
+
+const P = "/api/projects";
+const R = "/api/runs";
+const q = (path: string) => `?path=${encodeURIComponent(path)}`;
+
+export const projectsApi = {
+  stats: () => backendHttpClient.get<DashboardStats>(`${P}/stats`),
+  list: () => backendHttpClient.get<Project[]>(P),
+  get: (id: string) => backendHttpClient.get<Project>(`${P}/${id}`),
+  create: (fields: NewProjectFields, sourceArchive: File, technicalDocument: File | null) => {
+    const form = new FormData();
+    Object.entries(fields).forEach(([k, v]) => form.append(k, v.trim()));
+    form.append("source_archive", sourceArchive);
+    if (technicalDocument) form.append("technical_document", technicalDocument);
+    return backendHttpClient.postForm<Project>(P, form);
+  },
+  update: (id: string, patch: Partial<NewProjectFields>) => backendHttpClient.patch<Project>(`${P}/${id}`, patch),
+  remove: (id: string) => backendHttpClient.delete(`${P}/${id}`),
+  sourceFiles: (id: string) => backendHttpClient.get<SourceFile[]>(`${P}/${id}/source-files`),
+  sourceFile: (id: string, path: string) => backendHttpClient.get<FileContent>(`${P}/${id}/source-files/content${q(path)}`),
+  downloadAsset: (id: string, kind: "source_archive" | "technical_document", name: string) =>
+    backendHttpClient.download(`${P}/${id}/assets/${kind}`, name),
+  runs: (id: string) => backendHttpClient.get<RunSummary[]>(`${P}/${id}/runs`),
+  startRun: (id: string, options: StartRunOptions) => backendHttpClient.post<RunSummary>(`${P}/${id}/runs`, options),
+};
+
+export const runsApi = {
+  get: (id: string) => backendHttpClient.get<Run>(`${R}/${id}`),
+  events: (id: string, after: number) => backendHttpClient.get<RunEvent[]>(`${R}/${id}/events?after=${after}`),
+  report: (id: string) => backendHttpClient.get<RunReport>(`${R}/${id}/report`),
+  document: (id: string, name: string) => backendHttpClient.getText(`${R}/${id}/documents/${encodeURIComponent(name)}`),
+  tests: (id: string) => backendHttpClient.get<RunTestResult[]>(`${R}/${id}/tests`),
+  files: (id: string) => backendHttpClient.get<FileChange[]>(`${R}/${id}/files`),
+  file: (id: string, path: string) => backendHttpClient.get<FileDiff>(`${R}/${id}/files/content${q(path)}`),
+  download: (id: string) => backendHttpClient.download(`${R}/${id}/download`, `migration_${id}.zip`),
+};

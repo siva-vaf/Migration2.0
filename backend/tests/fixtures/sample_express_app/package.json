@@ -1,0 +1,18 @@
+{
+  "name": "sample-express-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tiny Express 4 CRUD API used as a migration fixture",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "jest"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "supertest": "^7.0.0"
+  }
+}

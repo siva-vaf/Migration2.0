@@ -1,0 +1,151 @@
+/* Progress */
+.job-progress-row {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.progress-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.progress-bar {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s ease;
+}
+.stepper {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.stepper li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.stepper-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+}
+.stepper li.done {
+  color: var(--text);
+}
+.stepper li.done .stepper-dot {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+.stepper li.current {
+  color: var(--accent);
+  font-weight: 600;
+}
+.stepper li.current .stepper-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+/* Verdict */
+.verdict {
+  border-left-width: 4px;
+}
+.verdict-ok {
+  border-left-color: var(--ok);
+}
+.verdict-warn {
+  border-left-color: var(--warn);
+}
+.verdict-bad {
+  border-left-color: var(--bad);
+}
+.verdict-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.verdict-meta {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.reasons {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.reasons li {
+  margin: 3px 0;
+}
+
+/* Totals */
+.totals {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+.stat {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 10px;
+  text-align: center;
+}
+.stat-value {
+  font-size: 22px;
+  font-weight: 650;
+}
+.stat-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.row-best td {
+  background: var(--accent-soft);
+}
+
+/* Events */
+.events-table td {
+  font-size: 12.5px;
+  padding: 5px 10px;
+}
+.events-table .level-error td {
+  color: var(--bad);
+}
+.events-table .level-warning td {
+  color: var(--warn);
+}
+
+/* Repair rounds */
+.repair-round {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.repair-round:last-child {
+  border-bottom: none;
+}
+.repair-round-title {
+  font-weight: 600;
+}
+.item-list {
+  margin-top: 6px;
+}
+
+/* Job list lookup */
+.lookup {
+  display: flex;
+  gap: 8px;
+}
+.lookup input {
+  font-family: var(--mono);
+}
+
+.footnote {
+  text-align: right;
+}

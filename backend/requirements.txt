@@ -1,0 +1,25 @@
+# --- runtime ---
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pydantic>=2.7
+pydantic-settings>=2.3
+langgraph>=0.2.50
+google-genai>=1.20
+pypdf>=4.0
+httpx>=0.27
+pyflakes>=3.2
+
+# --- workbench (PostgreSQL, sign-in, encrypted API keys) ---
+sqlalchemy>=2.0.36
+psycopg[binary]>=3.2
+alembic>=1.14
+bcrypt>=4.2
+pyjwt>=2.9
+cryptography>=43
+
+# --- tests ---
+pytest>=8.0
+# The offline e2e test migrates a Flask app to FastAPI and really runs both test-suites.
+# With MIG_VENV_SYSTEM_SITE_PACKAGES=true (set by the tests) the job venvs reuse these:
+flask>=3.0

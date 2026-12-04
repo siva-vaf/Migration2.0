@@ -1,0 +1,106 @@
+"""Runs of the core pipeline: live status and events, then report, tests, files, diff and download."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.models import FileChange, Project, Run, RunArtifact, RunEvent, RunIteration, RunReport, TestResult, User
+from app.workbench.context import current_user, get_session
+from app.workbench.schemas import (
+    FileChangeOut,
+    FileDiffOut,
+    RunEventOut,
+    RunIterationOut,
+    RunOut,
+    RunReportOut,
+    TestResultOut,
+)
+
+router = APIRouter(prefix="/api/runs", tags=["runs"])
+
+
+def _run(session: Session, user: User, run_id: str) -> Run:
+    run = session.scalar(select(Run).join(Project).where(Run.id == run_id, Project.owner_id == user.id))
+    if run is None:
+        raise HTTPException(404, "run not found")
+    return run
+
+
+@router.get("/{run_id}", response_model=RunOut)
+def get_run(run_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> RunOut:
+    return RunOut.model_validate(_run(session, user, run_id))
+
+
+@router.get("/{run_id}/events", response_model=list[RunEventOut])
+def events(run_id: str, after: int = Query(0, ge=0), limit: int = Query(500, ge=1, le=2000),
+           user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[RunEventOut]:
+    _run(session, user, run_id)
+    rows = session.scalars(select(RunEvent).where(RunEvent.run_id == run_id, RunEvent.id > after)
+                           .order_by(RunEvent.id).limit(limit))
+    return [RunEventOut.model_validate(r) for r in rows]
+
+
+@router.get("/{run_id}/report", response_model=RunReportOut)
+def report(run_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> RunReportOut:
+    _run(session, user, run_id)
+    row = session.get(RunReport, run_id)
+    if row is None:
+        raise HTTPException(404, "the report is not available yet")
+    return RunReportOut(test_report=row.test_report, documents=sorted(row.documents))
+
+
+@router.get("/{run_id}/documents/{name}")
+def document(run_id: str, name: str, user: User = Depends(current_user),
+             session: Session = Depends(get_session)) -> Response:
+    _run(session, user, run_id)
+    row = session.get(RunReport, run_id)
+    if row is None or name not in row.documents:
+        raise HTTPException(404, "document not found")
+    media = "text/markdown" if name.endswith(".md") else "application/json" if name.endswith(".json") else "text/plain"
+    return Response(row.documents[name], media_type=f"{media}; charset=utf-8")
+
+
+@router.get("/{run_id}/iterations", response_model=list[RunIterationOut])
+def iterations(run_id: str, user: User = Depends(current_user),
+               session: Session = Depends(get_session)) -> list[RunIterationOut]:
+    _run(session, user, run_id)
+    rows = session.scalars(select(RunIteration).where(RunIteration.run_id == run_id).order_by(RunIteration.iteration))
+    return [RunIterationOut.model_validate(r) for r in rows]
+
+
+@router.get("/{run_id}/tests", response_model=list[TestResultOut])
+def tests(run_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[TestResultOut]:
+    _run(session, user, run_id)
+    rows = session.scalars(select(TestResult).where(TestResult.run_id == run_id).order_by(TestResult.name))
+    return [TestResultOut.model_validate(r) for r in rows]
+
+
+@router.get("/{run_id}/files", response_model=list[FileChangeOut])
+def files(run_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[FileChangeOut]:
+    _run(session, user, run_id)
+    cols = [FileChange.path, FileChange.change, FileChange.plan_action, FileChange.plan_status, FileChange.is_binary,
+            FileChange.additions, FileChange.deletions]
+    rows = session.execute(select(*cols).where(FileChange.run_id == run_id).order_by(FileChange.path)).all()
+    return [FileChangeOut.model_validate(r._mapping) for r in rows]
+
+
+@router.get("/{run_id}/files/content", response_model=FileDiffOut)
+def file_content(run_id: str, path: str, user: User = Depends(current_user),
+                 session: Session = Depends(get_session)) -> FileDiffOut:
+    _run(session, user, run_id)
+    row = session.scalar(select(FileChange).where(FileChange.run_id == run_id, FileChange.path == path))
+    if row is None:
+        raise HTTPException(404, "file not found in this run")
+    return FileDiffOut.model_validate(row)
+
+
+@router.get("/{run_id}/download")
+def download(run_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> Response:
+    _run(session, user, run_id)
+    art = session.scalar(select(RunArtifact).where(RunArtifact.run_id == run_id, RunArtifact.kind == "result_archive"))
+    if art is None:
+        raise HTTPException(404, "no result archive for this run yet")
+    return Response(art.data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{art.filename}"'})
