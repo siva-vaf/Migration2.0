@@ -85,7 +85,7 @@ async def start_run(wb: Workbench, session: Session, user: User, project: Projec
             try:
                 await run_in_threadpool(llm.validate_credentials)
             except LLMError as exc:
-                raise HTTPException(400, f"model check failed: {redact(str(exc), *secrets)}") from None
+                raise HTTPException(400, f"Model check failed. {redact(str(exc), *secrets)}") from None
 
         run = Run(id=run_id, project_id=project.id, started_by=user.id, status="queued", phase="queued",
                   primary_model=chosen.model, fallback_model=fallback_model, max_repair_iterations=repairs)

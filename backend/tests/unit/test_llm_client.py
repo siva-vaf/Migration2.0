@@ -55,7 +55,7 @@ def test_gemini_daily_quota_429_fails_fast_but_short_429_retries(monkeypatch: py
         raise errors.ClientError(429, daily)
 
     monkeypatch.setattr(client._client.models, "generate_content", daily_quota)
-    with pytest.raises(LLMError, match="quota exhausted"):
+    with pytest.raises(LLMError, match="Gemini quota reached for gemini-x"):
         client.validate_credentials()
     assert len(calls) == 1  # no pointless retries
 
@@ -94,7 +94,7 @@ def test_gemini_key_check_has_a_short_timeout(monkeypatch: pytest.MonkeyPatch) -
     assert seen["timeout"] == 7000
 
 
-def test_gemini_client_redacts_key_in_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_gemini_client_redacts_key_in_errors(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     pytest.importorskip("google.genai")
     from google.genai import errors
 
@@ -108,7 +108,69 @@ def test_gemini_client_redacts_key_in_errors(monkeypatch: pytest.MonkeyPatch) ->
         raise errors.ClientError(400, {"error": {"message": f"API key not valid: {key}", "status": "INVALID_ARGUMENT"}})
 
     monkeypatch.setattr(client._client.models, "generate_content", boom)
-    with pytest.raises(LLMCredentialsError) as info:
+    with caplog.at_level("WARNING", logger="app.llm.gemini"), pytest.raises(LLMCredentialsError) as info:
         client.validate_credentials()
-    assert key not in str(info.value)
-    assert "REDACTED" in str(info.value)
+    assert str(info.value) == "The API key is not valid. Check it in Settings → AI Models."
+    assert key not in caplog.text  # the raw response is logged for debugging, redacted
+    assert "REDACTED" in caplog.text
+
+
+def test_quota_error_is_short_and_readable() -> None:
+    pytest.importorskip("google.genai")
+    from google.genai import errors
+
+    from app.llm.gemini import describe_api_error
+
+    # Shape of a real free-tier daily-quota response (trimmed).
+    body = {"error": {
+        "code": 429, "status": "RESOURCE_EXHAUSTED",
+        "message": "You exceeded your current quota, please check your plan and billing details. "
+                   "* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, "
+                   "limit: 20, model: gemini-x. Please retry in 15h28m27.9s.",
+        "details": [
+            {"@type": "type.googleapis.com/google.rpc.Help", "links": [{"url": "https://ai.google.dev/gemini-api/docs/rate-limits"}]},
+            {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{
+                "quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+                "quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+                "quotaDimensions": {"model": "gemini-x", "location": "global"}, "quotaValue": "20"}]},
+            {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "55707s"},
+        ]}}
+    text = describe_api_error(errors.ClientError(429, body), "gemini-x")
+    assert text.startswith("Gemini quota reached for gemini-x: daily limit of 20 requests (free tier). "
+                           "It resets in about 15 h 28 min.")
+    assert "googleapis" not in text and "{" not in text
+    assert len(text) < 260
+
+
+@pytest.mark.parametrize(
+    ("code", "message", "expected"),
+    [
+        (429, "slow down", "Gemini rate limit reached for m (too many requests). Try again in a minute."),
+        (403, "Permission denied", "The API key was rejected for m (permission denied). Check it in Settings → AI Models."),
+        (404, "models/m is not found", 'Model "m" was not found or is not available for this API key.'),
+        (503, "overloaded", "Gemini is temporarily unavailable (error 503). Try again later."),
+    ],
+)
+def test_other_api_errors_are_readable(code: int, message: str, expected: str) -> None:
+    pytest.importorskip("google.genai")
+    from google.genai import errors
+
+    from app.llm.gemini import describe_api_error
+
+    exc_type = errors.ServerError if code >= 500 else errors.ClientError
+    assert describe_api_error(exc_type(code, {"error": {"code": code, "message": message}}), "m") == expected
+
+
+def test_both_models_failing_the_same_way_is_said_once() -> None:
+    from app.llm.base import LLMCredentialsError, LLMError
+    from app.llm.fake import FakeLLMClient
+    from app.llm.fallback import FallbackLLMClient
+
+    class Down(FakeLLMClient):
+        def validate_credentials(self) -> None:
+            raise LLMError("Gemini quota reached for m.")
+
+    llm = FallbackLLMClient(Down({}, model="m"), Down({}, model="m"), token_budget=1000)
+    with pytest.raises(LLMCredentialsError) as info:
+        llm.validate_credentials()
+    assert str(info.value) == "Primary and fallback model: Gemini quota reached for m."

@@ -37,6 +37,69 @@ def server_retry_delay_s(exc: BaseException) -> float:
     return float(match.group(1)) if match else 0.0
 
 
+def _wait_text(seconds: float) -> str:
+    if seconds >= 3600:
+        return f"{int(seconds // 3600)} h {int(seconds % 3600 // 60)} min"
+    if seconds >= 60:
+        return f"{round(seconds / 60)} min"
+    return f"{max(1, round(seconds))} s"
+
+
+def _error_details(exc: BaseException) -> list[dict]:
+    details = getattr(exc, "details", None) or {}
+    try:
+        items = (details.get("error", details) or {}).get("details", []) or []
+        return [i for i in items if isinstance(i, dict)]
+    except AttributeError:
+        return []
+
+
+def _quota_limit(exc: BaseException) -> str:
+    """ "daily limit of 20 requests (free tier)" from google.rpc.QuotaFailure, or "" if not given."""
+    for item in _error_details(exc):
+        for violation in item.get("violations", []) or []:
+            quota_id = str(violation.get("quotaId", ""))
+            if not quota_id:
+                continue
+            period = next((p for key, p in (("PerDay", "daily"), ("PerMinute", "per-minute"), ("PerHour", "hourly"))
+                           if key in quota_id), "")
+            kind = "tokens" if "Token" in quota_id else "requests"
+            value = str(violation.get("quotaValue", "")).strip()
+            text = f"{period + ' ' if period else ''}limit{' of ' + value + ' ' + kind if value else ''}"
+            return text + (" (free tier)" if "FreeTier" in quota_id else "")
+    return ""
+
+
+def describe_api_error(exc: BaseException, model: str) -> str:
+    """A short, readable explanation of a Gemini API error. The raw response goes to the server log only."""
+    code = getattr(exc, "code", None)
+    message = str(getattr(exc, "message", "") or "")
+    if code == 429:
+        wait = server_retry_delay_s(exc)
+        if wait > MAX_USEFUL_RETRY_DELAY_S or "quota" in message.lower():
+            limit = _quota_limit(exc)
+            resets = f" It resets in about {_wait_text(wait)}." if wait else ""
+            return (f"Gemini quota reached for {model}{': ' + limit if limit else ''}.{resets} "
+                    "Wait for the reset, or use an API key from another Google project, another model, "
+                    "or enable billing.")
+        return f"Gemini rate limit reached for {model} (too many requests). Try again in a minute."
+    if code == 400 and "api key" in message.lower():
+        return "The API key is not valid. Check it in Settings → AI Models."
+    if code in (401, 403):
+        return f"The API key was rejected for {model} (permission denied). Check it in Settings → AI Models."
+    if code == 404:
+        return f"Model \"{model}\" was not found or is not available for this API key."
+    if isinstance(code, int) and code >= 500:
+        return f"Gemini is temporarily unavailable (error {code}). Try again later."
+    if isinstance(code, int):
+        first = message.split("\n", 1)[0].strip()[:200]
+        return f"Gemini rejected the request (error {code}){': ' + first if first else ''}."
+    name = type(exc).__name__.lower()
+    if "timeout" in name or isinstance(exc, TimeoutError):
+        return f"Gemini did not answer in time ({model})."
+    return f"Could not reach Gemini ({type(exc).__name__}). Check the network connection."
+
+
 class GeminiClient(LLMClient):
     """Structured-output Gemini client with backoff on 429/5xx."""
 
@@ -70,6 +133,11 @@ class GeminiClient(LLMClient):
     def _safe(self, exc: BaseException) -> str:
         return redact(f"{type(exc).__name__}: {exc}", self._api_key)
 
+    def _readable(self, exc: BaseException) -> str:
+        """Short message for users; the full (redacted) provider response is logged for debugging."""
+        logger.warning("gemini call failed for %s: %s", self.model, self._safe(exc)[:4000])
+        return redact(describe_api_error(exc, self.model), self._api_key)
+
     def _call(self, contents: str, config: Any, max_retries: int | None = None) -> Any:
         """Call ``generate_content`` with exponential backoff on transient errors."""
         max_retries = self.max_retries if max_retries is None else max_retries
@@ -81,8 +149,7 @@ class GeminiClient(LLMClient):
                 code = getattr(exc, "code", None)
                 if code == 429 and server_retry_delay_s(exc) > MAX_USEFUL_RETRY_DELAY_S:
                     # e.g. a daily quota: retrying now only burns time (and possibly more quota)
-                    raise LLMError(f"quota exhausted (server asks to retry in {server_retry_delay_s(exc):.0f}s): "
-                                   + self._safe(exc)) from None
+                    raise LLMError(self._readable(exc)) from None
                 if code in RETRYABLE_CODES and attempt < max_retries:
                     delay = self.backoff_base_s * (2**attempt) + random.uniform(0, self.backoff_base_s)
                     logger.warning("gemini transient error code=%s, retry %d in %.1fs", code, attempt + 1, delay)
@@ -90,20 +157,20 @@ class GeminiClient(LLMClient):
                     attempt += 1
                     continue
                 if code in CREDENTIAL_CODES:
-                    raise LLMCredentialsError(self._safe(exc)) from None
-                raise LLMError(self._safe(exc)) from None
+                    raise LLMCredentialsError(self._readable(exc)) from None
+                raise LLMError(self._readable(exc)) from None
             except (ConnectionError, TimeoutError, OSError) as exc:
                 if attempt < max_retries:
                     time.sleep(self.backoff_base_s * (2**attempt))
                     attempt += 1
                     continue
-                raise LLMError(self._safe(exc)) from None
+                raise LLMError(self._readable(exc)) from None
             except Exception as exc:  # noqa: BLE001 - SDK/httpx errors; never leak the key
                 if type(exc).__module__.startswith("httpx") and attempt < max_retries:
                     time.sleep(self.backoff_base_s * (2**attempt))
                     attempt += 1
                     continue
-                raise LLMError(self._safe(exc)) from None
+                raise LLMError(self._readable(exc)) from None
 
     def _generate(self, *, system: str, prompt: str, schema: type[BaseModel], meta: dict[str, Any]) -> RawResponse:
         config = self._types.GenerateContentConfig(

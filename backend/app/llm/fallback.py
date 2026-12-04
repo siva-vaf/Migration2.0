@@ -121,6 +121,8 @@ class FallbackLLMClient(LLMClient):
 
         if primary_exc is not None:
             if fallback_exc is not None:
+                if self._same_model and str(primary_exc) == str(fallback_exc):  # e.g. two keys, one Google project quota
+                    raise LLMCredentialsError(f"Primary and fallback model: {primary_exc}") from None
                 raise LLMCredentialsError(f"primary model {self.primary_model}: {primary_exc}; "
                                           f"fallback model {self.fallback_model}: {fallback_exc}") from None
             self._switch(str(primary_exc))
