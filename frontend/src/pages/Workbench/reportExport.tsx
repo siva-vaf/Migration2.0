@@ -43,7 +43,7 @@ th{background:#faf6f2}
 .fix-files code{margin-right:6px}
 .fix-none{color:#15803d;font-weight:600}
 .fix-none svg{display:none}
-body{font-family:"Inter",system-ui,sans-serif}
+body{font-family:"Google Sans","Google Sans Variable",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 @media print{main{padding:0}section.doc{page-break-before:always}}
 `;
 

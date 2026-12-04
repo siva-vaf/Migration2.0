@@ -41,7 +41,7 @@
   --shadow-lg: 0 12px 32px rgba(24, 24, 27, 0.1);
   --radius: 10px;
   --sidebar-width: 252px;
-  --font: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font: "Google Sans Variable", "Google Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
   color-scheme: light;
 }
