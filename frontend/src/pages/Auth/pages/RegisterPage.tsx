@@ -2,10 +2,12 @@ import { useState, type FormEvent } from "react";
 import { Link, Navigate } from "react-router-dom";
 import Button from "../../../components/ui/Button";
 import { Alert } from "../../../components/ui/FeedbackStates";
-import { TextField } from "../../../components/ui/FormFields";
+import Icon from "../../../components/ui/Icon";
+import { PasswordField, TextField } from "../../../components/ui/FormFields";
 import { routePaths } from "../../../routes/routePaths";
 import { hasValidSession, useAuthStore } from "../../../store/authStore";
 import { authApi } from "../api/authApi";
+import { authErrorMessage, emailError } from "../authMessages";
 import AuthShell, { GithubButton } from "../components/AuthShell";
 
 const MIN_PASSWORD = 8;
@@ -17,6 +19,7 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [touched, setTouched] = useState({ email: false, password: false, confirm: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,11 +28,15 @@ export default function RegisterPage() {
   const modelsPath = `${routePaths.settings}?tab=models`;
   if (hasValidSession({ token, expiresAt })) return <Navigate to={registered ? modelsPath : routePaths.dashboard} replace />;
 
-  const mismatch = confirm.length > 0 && confirm !== password;
+  const errors = {
+    email: emailError(email),
+    password: password.length < MIN_PASSWORD ? `Use at least ${MIN_PASSWORD} characters.` : undefined,
+    confirm: !confirm ? "Repeat the password." : confirm !== password ? "The passwords do not match." : undefined,
+  };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (password.length < MIN_PASSWORD) return setError(`Use at least ${MIN_PASSWORD} characters for the password.`);
-    if (password !== confirm) return setError("The passwords do not match.");
+    setTouched({ email: true, password: true, confirm: true });
+    if (errors.email || errors.password || errors.confirm) return;
     setBusy(true);
     setError(null);
     try {
@@ -37,7 +44,7 @@ export default function RegisterPage() {
       setRegistered(true);
       useAuthStore.getState().setSession(res.access_token, res.expires_at, res.user);
     } catch (err) {
-      setError((err as Error).message);
+      setError(authErrorMessage(err, "register"));
     } finally {
       setBusy(false);
     }
@@ -47,32 +54,52 @@ export default function RegisterPage() {
     <AuthShell title="Create your account" subtitle="Then add your model API key and start your first migration.">
       <GithubButton />
       {error && <Alert>{error}</Alert>}
-      <form className="auth-form" onSubmit={submit}>
-        <TextField label="Full name" autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
-        <TextField label="Email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+      <form className="auth-form" onSubmit={submit} noValidate>
+        <TextField label="Full name" name="name" autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
         <TextField
+          label="Email address"
+          type="email"
+          name="email"
+          autoComplete="email"
+          inputMode="email"
+          placeholder="name@company.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          onBlur={() => setTouched((t) => ({ ...t, email: true }))}
+          error={touched.email ? errors.email : undefined}
+        />
+        <PasswordField
           label="Password"
-          type="password"
+          name="new-password"
           autoComplete="new-password"
-          required
           hint={`At least ${MIN_PASSWORD} characters`}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
+          onBlur={() => setTouched((t) => ({ ...t, password: true }))}
+          error={touched.password ? errors.password : undefined}
         />
-        <TextField
+        <PasswordField
           label="Confirm password"
-          type="password"
+          name="confirm-password"
           autoComplete="new-password"
-          required
-          error={mismatch ? "The passwords do not match" : undefined}
           value={confirm}
           onChange={(e) => setConfirm(e.target.value)}
+          onBlur={() => setTouched((t) => ({ ...t, confirm: true }))}
+          error={touched.confirm || (confirm.length > 0 && confirm !== password) ? errors.confirm : undefined}
         />
-        <Button variant="primary" type="submit" disabled={busy} className="btn-block">
-          {busy ? "Creating account…" : "Create account"}
+        <Button variant="primary" type="submit" disabled={busy} className="btn-block btn-lg" aria-busy={busy}>
+          {busy ? (
+            <>
+              <span className="spinner spinner-on-accent" aria-hidden /> Creating account…
+            </>
+          ) : (
+            <>
+              Create account <Icon name="arrowRight" />
+            </>
+          )}
         </Button>
       </form>
-      <p className="auth-switch muted">
+      <p className="auth-switch">
         Already have an account? <Link to={routePaths.login}>Sign in</Link>
       </p>
     </AuthShell>

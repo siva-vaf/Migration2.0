@@ -1,115 +1,119 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ThemeSwitch } from "../../../components/layout/AppHeader";
 import Icon from "../../../components/ui/Icon";
+import TechIcon, { type TechName } from "../../../components/ui/TechIcon";
 import { brandAssets } from "../../../config/brandAssets";
 import { authApi } from "../api/authApi";
 import type { AuthProviders } from "../types/authTypes";
 
-const STAGES = ["Discovery", "Planning", "Migration", "Tests", "Repair"];
-const TARGET_CODE = '@router.post(\n  "/orders")';
+interface Side {
+  icon: TechName;
+  label: string;
+}
 
-/** Looping illustration of a migration: source code flows into the target while the stages advance. */
-function MigrationDemo() {
-  const [stage, setStage] = useState(0);
-  const [typed, setTyped] = useState(0);
+/** Illustrative examples: the migration itself is described freely per project. */
+const TRANSFORMS: { kind: string; from: Side; to: Side }[] = [
+  { kind: "Version upgrade", from: { icon: "python", label: "Python 3.8" }, to: { icon: "python", label: "Python 3.12" } },
+  { kind: "Framework migration", from: { icon: "flask", label: "Flask" }, to: { icon: "fastapi", label: "FastAPI" } },
+];
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setStage((s) => (s + 1) % (STAGES.length + 1)), 1400);
-    return () => window.clearInterval(timer);
-  }, []);
-  useEffect(() => {
-    if (stage === 0) setTyped(0);
-    const timer = window.setInterval(() => setTyped((n) => Math.min(TARGET_CODE.length, n + 1)), 70);
-    return () => window.clearInterval(timer);
-  }, [stage]);
+/** The pipeline's stages (app/graph/build_graph.py), grouped into four steps. */
+const LIFECYCLE = [
+  { label: "Analyze", detail: "Ingest · discovery · baseline · architecture" },
+  { label: "Plan", detail: "Task plan and target runbook" },
+  { label: "Migrate", detail: "Code and test generation" },
+  { label: "Validate", detail: "Build, tests, repair and quality gate" },
+];
 
-  const done = stage >= STAGES.length;
-  const progress = done ? 100 : ((stage + 0.5) / STAGES.length) * 100;
+function TechSide({ side }: { side: Side }) {
   return (
-    <div className="auth-demo" aria-hidden>
-      <div className="auth-demo-code">
-        <div className="auth-code-card auth-code-source">
-          <span className="auth-code-label">legacy / source</span>
-          <code>
-            class OrderCtrl
-            <br />
-            extends Controller
-          </code>
-        </div>
-        <div className="auth-code-wire">
-          <span />
-          <span />
-          <span />
-        </div>
-        <div className="auth-code-card auth-code-target">
-          <span className="auth-code-label">target / migrated</span>
-          <code>
-            {TARGET_CODE.slice(0, typed)}
-            <i className="auth-caret" />
-          </code>
+    <span className="auth-tech">
+      <span className="auth-tech-icon">
+        <TechIcon name={side.icon} size={16} />
+      </span>
+      <span className="auth-tech-label">{side.label}</span>
+    </span>
+  );
+}
+
+function BrandPanel() {
+  return (
+    <aside className="auth-brand">
+      <div className="auth-brand-head">
+        <span className="brand-logo auth-brand-logo">
+          <Icon name="migrate" size={18} />
+        </span>
+        <div>
+          <div className="auth-brand-name">{brandAssets.productName}</div>
+          <div className="auth-brand-tagline">{brandAssets.tagline}</div>
         </div>
       </div>
-      <div className="auth-demo-run">
-        <div className="auth-demo-run-head">
-          <span className="auth-live">
-            <span className="auth-live-dot" />
-            Agentic pipeline running
-          </span>
-          <span className={done ? "auth-pass on" : "auth-pass"}>
-            <Icon name="check" size={13} /> tests pass on both sides
-          </span>
-        </div>
-        <div className="auth-demo-track">
-          <div className="auth-demo-bar" style={{ width: `${progress}%` }} />
-        </div>
-        <ol className="auth-demo-stages">
-          {STAGES.map((label, i) => (
-            <li key={label} className={i < stage ? "done" : i === stage ? "current" : undefined}>
-              {label}
-            </li>
+
+      <div className="auth-brand-main">
+        <h1 className="auth-headline">
+          Modernize your code.
+          <br />
+          Move forward with confidence.
+        </h1>
+        <p className="auth-lede">
+          Upgrade application versions, transition between frameworks and validate migrated code through an AI-assisted
+          migration pipeline.
+        </p>
+
+        <div className="auth-transforms">
+          {TRANSFORMS.map((t) => (
+            <div key={t.kind} className="auth-transform">
+              <span className="auth-transform-kind">{t.kind}</span>
+              <div className="auth-transform-row">
+                <TechSide side={t.from} />
+                <span className="auth-transform-arrow" aria-label="to">
+                  <Icon name="arrowRight" size={16} />
+                </span>
+                <TechSide side={t.to} />
+              </div>
+            </div>
           ))}
-        </ol>
+        </div>
+        <p className="auth-examples-note">Examples — each project describes its own source and target stack.</p>
       </div>
-      <div className="auth-chips">
-        <span>
-          <Icon name="beaker" size={13} /> Evidence, not promises
-        </span>
-        <span>
-          <Icon name="shield" size={13} /> Keys encrypted, never logged
-        </span>
-      </div>
-    </div>
+
+      <ol className="auth-lifecycle" aria-label="Migration lifecycle">
+        {LIFECYCLE.map((step, i) => (
+          <li key={step.label}>
+            <span className="auth-lifecycle-step">
+              <span className="auth-lifecycle-num">{i + 1}</span>
+              {step.label}
+            </span>
+            <span className="auth-lifecycle-detail">{step.detail}</span>
+          </li>
+        ))}
+      </ol>
+    </aside>
   );
 }
 
 export default function AuthShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
     <div className="auth-page">
-      <section className="auth-hero">
-        <span className="auth-blob auth-blob-1" aria-hidden />
-        <span className="auth-blob auth-blob-2" aria-hidden />
-        <div className="brand brand-hero">
-          <span className="brand-logo">
-            <Icon name="migrate" size={20} />
-          </span>
-          <div>
-            <div className="brand-name">{brandAssets.productName}</div>
-            <div className="brand-tagline">{brandAssets.tagline}</div>
-          </div>
-        </div>
-        <h1 className="auth-hero-title">Move whole codebases to a new stack, with proof that they still work.</h1>
-        <MigrationDemo />
-      </section>
-      <section className="auth-panel">
+      <BrandPanel />
+      <main className="auth-panel">
         <div className="auth-panel-top">
+          <div className="auth-compact-brand">
+            <span className="brand-logo">
+              <Icon name="migrate" size={16} />
+            </span>
+            <strong>{brandAssets.productName}</strong>
+          </div>
           <ThemeSwitch />
         </div>
         <div className="auth-card">
-          <h1>{title}</h1>
-          <p className="muted">{subtitle}</p>
+          <header className="auth-card-head">
+            <h1>{title}</h1>
+            <p>{subtitle}</p>
+          </header>
           {children}
         </div>
-      </section>
+      </main>
     </div>
   );
 }
@@ -123,8 +127,8 @@ export function GithubButton() {
   if (!providers?.github) return null;
   return (
     <>
-      <a className="btn btn-secondary btn-block" href={authApi.githubLoginUrl()}>
-        <Icon name="github" />
+      <a className="btn btn-github btn-block" href={authApi.githubLoginUrl()}>
+        <TechIcon name="github" size={18} color="currentColor" />
         Continue with GitHub
       </a>
       <div className="auth-divider">

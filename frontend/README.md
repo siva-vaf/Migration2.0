@@ -1,4 +1,4 @@
-# Migration 2.0 — Frontend
+# StackShift — Frontend
 
 React + TypeScript (Vite) workbench for the backend in [`../backend`](../backend/README.md). Orange theme, light and dark.
 

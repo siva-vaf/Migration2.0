@@ -21,7 +21,7 @@ h3{font-size:16px;margin:20px 0 8px}
 .status{display:inline-block;padding:2px 12px;border-radius:999px;font-weight:700;font-size:13px}
 .status-PASSED{background:#e6f6ec;color:#15803d}.status-PARTIALLY_VERIFIED{background:#fdf4d8;color:#a16207}.status-FAILED{background:#fdeaea;color:#c0262d}
 section.doc{margin-top:36px;page-break-before:always}
-section.doc>h2.doc-title{font-size:24px;color:#c2410c;border-bottom:2px solid #ea580c}
+section.doc>h2.doc-title{font-size:24px;color:#4f46e5;border-bottom:2px solid #6366f1}
 code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;background:#f5f1ed;padding:1px 5px;border-radius:4px}
 pre{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:#f5f1ed;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}
 pre code{background:none;padding:0}
@@ -43,6 +43,7 @@ th{background:#faf6f2}
 .fix-files code{margin-right:6px}
 .fix-none{color:#15803d;font-weight:600}
 .fix-none svg{display:none}
+body{font-family:"Inter",system-ui,sans-serif}
 @media print{main{padding:0}section.doc{page-break-before:always}}
 `;
 

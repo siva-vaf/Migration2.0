@@ -1,4 +1,4 @@
-# Migration 2.0 — Backend
+# StackShift — Backend
 
 An API-only service that migrates a software project with cooperating AI agents (Gemini), then **builds and tests it with real tools**. It repairs failures within a fixed budget and returns:
 

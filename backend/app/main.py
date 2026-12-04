@@ -100,7 +100,7 @@ def create_app(
         if workbench is not None:
             workbench.db.dispose()
 
-    app = FastAPI(title="Migration 2.0", version="2.0.0", lifespan=lifespan)
+    app = FastAPI(title="StackShift", version="2.0.0", lifespan=lifespan)
     app.state.settings, app.state.store, app.state.runner = settings, store, runner
     app.state.workbench = workbench
     if settings.cors_origin_list:
