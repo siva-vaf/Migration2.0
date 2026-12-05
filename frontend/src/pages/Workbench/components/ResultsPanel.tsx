@@ -10,6 +10,7 @@ import type { Run, RunReport } from "../../Projects/types/projectTypes";
 import { buildReportHtml, printHtml, safeFileName, saveFile } from "../reportExport";
 import { isRunActive } from "../workbenchPresentation";
 import FixSuggestions from "./FixSuggestions";
+import MissingToolsNotice from "./MissingToolsNotice";
 import ReportDocument, { DOC_ORDER, docLabel } from "./ReportDocument";
 
 const MIME: Record<string, string> = {
@@ -94,6 +95,8 @@ export default function ResultsPanel({ run, projectName, runLabel }: { run: Run;
 
   return (
     <div className="results">
+      <MissingToolsNotice tools={report.test_report.missing_tools} onDownload={downloadProject} />
+
       <Card
         title="Result"
         actions={

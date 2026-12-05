@@ -217,6 +217,7 @@ class CommandRecord(BaseModel):
     phase: str = ""
     timed_out: bool = False
     log: str = ""
+    not_found: bool = False
 
 
 class RejectedCommand(BaseModel):
@@ -306,6 +307,10 @@ class TestReport(BaseModel):
     best_iteration: int | None = None
     token_usage: TokenUsageReport = Field(default_factory=TokenUsageReport)
     fix_suggestions: list[FixSuggestion] = Field(default_factory=list)
+    missing_tools: list[str] = Field(
+        default_factory=list,
+        description="Tools (e.g. 'Java (JDK)') that are not installed where the backend runs, so their commands could not run.",
+    )
     created_at: str = ""
     started_at: str = ""
     finished_at: str = ""

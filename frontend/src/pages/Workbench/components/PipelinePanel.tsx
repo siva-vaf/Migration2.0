@@ -1,18 +1,42 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Card from "../../../components/ui/Card";
 import { Alert } from "../../../components/ui/FeedbackStates";
+import { useToast } from "../../../context/ToastContext";
 import { formatDateTime, formatNumber } from "../../../utils/formatters";
 import JobProgressStepper from "../../Migrations/components/JobProgressStepper";
+import { runsApi } from "../../Projects/api/projectsApi";
 import type { Run, RunEvent } from "../../Projects/types/projectTypes";
 import { summarizeError } from "../errorSummary";
 import { isRunActive } from "../workbenchPresentation";
 import AgentTeam from "./AgentTeam";
+import MissingToolsNotice from "./MissingToolsNotice";
 
 export default function PipelinePanel({ run, events }: { run: Run; events: RunEvent[] }) {
   const active = isRunActive(run);
+  const { showToast } = useToast();
+  const [missingTools, setMissingTools] = useState<string[]>([]);
+
+  // A finished run's report says which tools were missing on the server.
+  useEffect(() => {
+    setMissingTools([]);
+    if (active) return;
+    let cancelled = false;
+    runsApi
+      .report(run.id)
+      .then((r) => !cancelled && setMissingTools(r.test_report.missing_tools ?? []))
+      .catch(() => undefined); // no report yet (e.g. the run stopped early): nothing to show
+    return () => {
+      cancelled = true;
+    };
+  }, [run.id, active]);
 
   return (
     <div className="pipeline">
+      <MissingToolsNotice
+        tools={missingTools}
+        onDownload={() => runsApi.download(run.id).catch((e: Error) => showToast(e.message, "error"))}
+      />
+
       <Card>
         <JobProgressStepper phase={run.phase} progress={run.progress} />
       </Card>

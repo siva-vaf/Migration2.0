@@ -90,7 +90,7 @@ flowchart TD
 - Python projects get a fresh virtual environment per run, created from **the backend's own Python** (currently 3.11.9). The target version written in the project (e.g. "Python 3.13") is not installed or switched to — a "Passed" proves the code works on the backend's Python version.
 - Only allow-listed tools can be run (`python`, `pip`, `pytest`, `node`, `npm`, `java`, `mvn`, `gradle`, `go`, `dotnet`, `cargo`, `make`, …), without a shell, with timeouts, and with a minimal environment (no host secrets or database credentials are passed in).
 - **No database is created.** Tests that use SQLite or in-memory data work; tests that need a real database server fail with a connection error, which is classified as `environment` and not repaired.
-- **Missing tools** (e.g. no Java installed for a Java project): the commands fail with "not found". The code is still migrated, but it cannot be verified, so the run cannot be marked Passed.
+- **Missing tools** (e.g. no Java installed for a Java project): the commands fail with "not found". The code is still migrated, but it cannot be verified, so the run cannot be marked Passed. The Pipeline and Results tabs then show a bold notice, for example **"Java (JDK) and Maven are not available on the server. Download the code to your machine and test it manually."**, with a download button. The same line is in the reports (`missing_tools` in `test_report.json`).
 
 ---
 

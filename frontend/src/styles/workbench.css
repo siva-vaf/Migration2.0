@@ -1573,3 +1573,21 @@ input[type="range"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Code could not be tested here: a tool is missing on the server */
+.missing-tools {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+}
+.missing-tools p {
+  margin: 0;
+}
+.missing-tools p strong {
+  display: inline;
+  margin: 0;
+}
+.missing-tools-title {
+  font-size: 1.05em;
+}

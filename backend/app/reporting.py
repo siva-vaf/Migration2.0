@@ -63,6 +63,46 @@ def compare_tests(baseline: dict, target_run: dict, generated_files: list[str]) 
     return entries
 
 
+# Executable -> the tool a user has to install for it.
+_TOOL_NAMES = {
+    "java": "Java (JDK)", "javac": "Java (JDK)", "mvn": "Maven", "gradle": "Gradle",
+    "./mvnw": "Maven wrapper (mvnw)", "./gradlew": "Gradle wrapper (gradlew)",
+    "node": "Node.js", "npm": "Node.js (npm)", "npx": "Node.js (npx)", "yarn": "Yarn", "pnpm": "pnpm",
+    "python": "Python", "python3": "Python", "pip": "Python (pip)", "pip3": "Python (pip)", "pytest": "pytest",
+    "go": "Go", "dotnet": ".NET SDK", "cargo": "Rust (cargo)", "make": "make",
+}
+
+
+def tool_name(cmd: str) -> str:
+    """The tool behind a command, in words a user can search for (``mvn -q test`` -> ``Maven``)."""
+    exe = (cmd.split() or [""])[0]
+    if exe.startswith("./"):
+        return _TOOL_NAMES.get(exe, exe)
+    base = exe.replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe").removesuffix(".cmd")
+    if base.startswith("python3."):
+        return f"Python {base[6:]}"
+    return _TOOL_NAMES.get(base, base or "a required tool")
+
+
+def missing_tools_of(commands: list[dict]) -> list[str]:
+    """Tools whose commands could not start because they are not installed where the backend runs."""
+    return list(dict.fromkeys(tool_name(c.get("cmd") or "") for c in commands if c.get("not_found")))
+
+
+def missing_tools_title(tools: list[str]) -> str:
+    names = ", ".join(tools[:-1]) + f" and {tools[-1]}" if len(tools) > 1 else tools[0]
+    return f"{names} {'are' if len(tools) > 1 else 'is'} not available on the server"
+
+
+def missing_tools_text(tools: list[str]) -> str:
+    return (f"{missing_tools_title(tools)}, so this code could not be tested here. "
+            "Download the code to your machine and test it manually.")
+
+
+def _missing_tools_md(report: TestReport) -> list[str]:
+    return [f"> **{missing_tools_text(report.missing_tools)}**", ""] if report.missing_tools else []
+
+
 def _iteration_records(state: dict) -> list[IterationRecord]:
     best = (state.get("best") or {}).get("iteration")
     return [IterationRecord(**{**it, "is_best": it["iteration"] == best}) for it in state.get("iterations") or []]
@@ -74,8 +114,10 @@ def build_test_report(state: dict, *, overall_status: str, reasons: list[str], t
     baseline = state.get("baseline_run") or {}
     target_run = state.get("target_run") or {}
     per_test = [PerTestEntry(**p) for p in state.get("per_test") or []]
-    commands = [CommandRecord(**{k: c.get(k) for k in ("cmd", "exit_code", "duration_s", "phase", "timed_out", "log")})
-                for c in state.get("commands_executed") or []]
+    raw_commands = state.get("commands_executed") or []
+    commands = [CommandRecord(**{k: c.get(k) for k in ("cmd", "exit_code", "duration_s", "phase", "timed_out", "log")},
+                              not_found=bool(c.get("not_found")))
+                for c in raw_commands]
     return TestReport(
         job_id=state.get("job_id", ""),
         migration_type=state.get("migration_type", ""),
@@ -105,6 +147,7 @@ def build_test_report(state: dict, *, overall_status: str, reasons: list[str], t
         iterations=_iteration_records(state),
         best_iteration=(state.get("best") or {}).get("iteration"),
         token_usage=token_usage,
+        missing_tools=missing_tools_of(raw_commands),
         created_at=state.get("created_at", ""),
         started_at=state.get("started_at", ""),
         finished_at=finished_at,
@@ -135,6 +178,7 @@ def render_test_report_md(report: TestReport) -> str:
         f"- **Models used:** {', '.join(report.models_used) or report.model}",
         f"- **Started / finished:** {report.started_at} / {report.finished_at}",
         "",
+        *_missing_tools_md(report),
         "## Why this status",
         _md_list(report.status_reasons),
         "",
@@ -219,6 +263,7 @@ def render_migration_report_md(state: dict, report: TestReport | None = None) ->
     if report is not None:
         t = report.target.totals
         lines += ["## Result", f"**{_STATUS_TEXT.get(report.overall_status, report.overall_status)}**", ""]
+        lines += _missing_tools_md(report)
         lines += [f"- Build: {'succeeded' if report.target.build_ok else 'failed'}",
                   f"- Tests: {t.passed} of {t.total} passed" + (f", {t.failed} failed" if t.failed else "")
                   + (f", {t.errors} errors" if t.errors else "")]
@@ -263,7 +308,7 @@ def render_dependency_md(state: dict, deterministic: list[dict]) -> str:
 
 
 def render_unresolved_md(state: dict, report: TestReport) -> str:
-    lines = ["# Unresolved issues", "", f"Overall status: **{report.overall_status}**", ""]
+    lines = ["# Unresolved issues", "", f"Overall status: **{report.overall_status}**", "", *_missing_tools_md(report)]
     lines += render_fix_suggestions_md(report.fix_suggestions)
     failing = [p for p in report.per_test if p.target_result in ("failed", "error", "missing")]
     lines += ["## Failing or missing tests", _md_list([f"`{p.name}`: target {p.target_result} (baseline {p.baseline_result})" for p in failing]), ""]
@@ -353,8 +398,20 @@ def suggest_fixes(state: dict, report: TestReport) -> list[FixSuggestion]:
             ],
         ))
 
+    if report.missing_tools:
+        out.append(FixSuggestion(
+            severity="high",
+            title=missing_tools_title(report.missing_tools),
+            problem=missing_tools_text(report.missing_tools),
+            steps=[
+                "Download the migrated project (Download migrated project) and test it manually on a machine "
+                f"that has {' and '.join(report.missing_tools)} installed.",
+                "Or install it where the backend runs, restart the backend and start a new run, so the tests run here.",
+            ],
+        ))
+
     target_run = state.get("target_run") or {}
-    if target_run and not report.target.build_ok:
+    if target_run and not report.target.build_ok and not (target_run.get("failed_step") or {}).get("not_found"):
         step = target_run.get("failed_step") or {}
         failed_cmd = next((c for c in reversed(report.commands_executed) if c.exit_code not in (0, None) or c.timed_out), None)
         cmd = step.get("cmd") or (failed_cmd.cmd if failed_cmd else "")
@@ -440,7 +497,7 @@ def suggest_fixes(state: dict, report: TestReport) -> list[FixSuggestion]:
         elif "time budget" in low:
             out.append(FixSuggestion(severity="medium", title="The run ran out of time", problem=text,
                                      steps=["Raise MIG_JOB_TIME_BUDGET_S in the backend .env, then start a new run."]))
-        elif low.startswith("baseline unavailable"):
+        elif low.startswith("baseline unavailable") and not report.missing_tools:
             out.append(FixSuggestion(severity="medium", title="The original tests could not run", problem=text,
                                      steps=["Without a baseline the result cannot be compared with the original behaviour.",
                                             "Make sure the original project includes its dependency file and that its tests run with a standard command."]))

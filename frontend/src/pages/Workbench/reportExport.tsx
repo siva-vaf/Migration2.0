@@ -18,6 +18,7 @@ h1{font-size:28px;margin:0 0 4px}
 h2{font-size:20px;margin:28px 0 10px;padding-bottom:6px;border-bottom:1px solid #e8e1da}
 h3{font-size:16px;margin:20px 0 8px}
 .meta{color:#6f655d;margin:0 0 20px}
+.missing-tools{background:#fff4e0;border:1px solid #f0c27a;color:#7a4b00;border-radius:8px;padding:12px 14px}
 .status{display:inline-block;padding:2px 12px;border-radius:999px;font-weight:700;font-size:13px}
 .status-PASSED{background:#e6f6ec;color:#15803d}.status-PARTIALLY_VERIFIED{background:#fdf4d8;color:#a16207}.status-FAILED{background:#fdeaea;color:#c0262d}
 section.doc{margin-top:36px;page-break-before:always}
@@ -68,6 +69,14 @@ export async function buildReportHtml({ projectName, runLabel, report, documents
         <span className={`status status-${report.overall_status}`}>{STATUS_TEXT[report.overall_status] ?? report.overall_status}</span>{" "}
         Build {report.target.build_ok ? "succeeded" : "failed"} · {t.passed} of {t.total} tests passed
       </p>
+      {report.missing_tools && report.missing_tools.length > 0 && (
+        <p className="missing-tools">
+          <strong>
+            {report.missing_tools.join(", ")} {report.missing_tools.length > 1 ? "are" : "is"} not available on the server.
+            Download the code to your machine and test it manually.
+          </strong>
+        </p>
+      )}
       {report.fix_suggestions && (
         <>
           <h2>How to fix</h2>

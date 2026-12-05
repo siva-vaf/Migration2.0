@@ -59,6 +59,8 @@ export interface CommandRecord {
   phase: string;
   timed_out: boolean;
   log: string;
+  /** The executable is not installed where the backend runs. */
+  not_found?: boolean;
 }
 
 export interface RejectedCommand {
@@ -130,6 +132,8 @@ export interface TestReport {
   token_usage: TokenUsageReport;
   /** Absent in reports written before fix suggestions existed. */
   fix_suggestions?: FixSuggestion[];
+  /** Tools not installed where the backend runs (e.g. "Java (JDK)"); their commands could not run. */
+  missing_tools?: string[];
   created_at?: string;
   started_at?: string;
   finished_at?: string;
