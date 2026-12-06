@@ -1,5 +1,6 @@
 import { backendHttpClient } from "../../../lib/backendHttpClient";
 import type {
+  ArchitectureGraph,
   DashboardStats,
   FileContent,
   FileChange,
@@ -36,6 +37,7 @@ export const projectsApi = {
   sourceFile: (id: string, path: string) => backendHttpClient.get<FileContent>(`${P}/${id}/source-files/content${q(path)}`),
   downloadAsset: (id: string, kind: "source_archive" | "technical_document", name: string) =>
     backendHttpClient.download(`${P}/${id}/assets/${kind}`, name),
+  architecture: (id: string) => backendHttpClient.get<ArchitectureGraph>(`${P}/${id}/architecture`),
   runs: (id: string) => backendHttpClient.get<RunSummary[]>(`${P}/${id}/runs`),
   startRun: (id: string, options: StartRunOptions) => backendHttpClient.post<RunSummary>(`${P}/${id}/runs`, options),
 };
@@ -48,5 +50,6 @@ export const runsApi = {
   tests: (id: string) => backendHttpClient.get<RunTestResult[]>(`${R}/${id}/tests`),
   files: (id: string) => backendHttpClient.get<FileChange[]>(`${R}/${id}/files`),
   file: (id: string, path: string) => backendHttpClient.get<FileDiff>(`${R}/${id}/files/content${q(path)}`),
+  architecture: (id: string) => backendHttpClient.get<ArchitectureGraph>(`${R}/${id}/architecture`),
   download: (id: string) => backendHttpClient.download(`${R}/${id}/download`, `migration_${id}.zip`),
 };

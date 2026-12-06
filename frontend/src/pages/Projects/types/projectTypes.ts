@@ -120,3 +120,24 @@ export interface RunReport {
   test_report: TestReport;
   documents: string[];
 }
+
+/** Layers and imports of a code base, built by the backend from the files themselves (no model call). */
+export interface ArchitectureNode {
+  id: string;
+  label: string;
+  layer: string;
+  language: string;
+  /** More than 1 when large projects are grouped by folder. */
+  files: number;
+  /** Migrated code only: added / modified / unchanged. */
+  change: string;
+}
+
+export interface ArchitectureGraph {
+  layers: { key: string; label: string }[];
+  nodes: ArchitectureNode[];
+  edges: { source: string; target: string }[];
+  grouped: boolean;
+  /** Migrated code only: original code files that no longer exist. */
+  removed?: string[];
+}

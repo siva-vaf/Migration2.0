@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.config import MB
 from app.db.models import Project, ProjectAsset, Run, User
+from app.tools.architecture_map import build_graph, language_of
 from app.tools.pdf_text import InvalidPdfError, validate_pdf
 from app.workbench.context import Workbench, current_user, get_session, get_workbench
 from app.workbench.launcher import ACTIVE, start_run
@@ -205,6 +206,22 @@ def source_file_content(project_id: uuid.UUID, path: str, user: User = Depends(c
     if b"\x00" in data[:8192]:
         return FileContentOut(path=path, text=None, is_binary=True)
     return FileContentOut(path=path, text=data.decode("utf-8", "replace"), truncated=truncated)
+
+
+@router.get("/{project_id}/architecture")
+def architecture(project_id: uuid.UUID, user: User = Depends(current_user),
+                 session: Session = Depends(get_session)) -> dict:
+    """Layers and imports of the uploaded (original) code."""
+    files: dict[str, str] = {}
+    with _zip(_project(session, user, project_id)) as zf:
+        for info in zf.infolist():
+            if info.is_dir() or "__MACOSX/" in info.filename or not language_of(info.filename):
+                continue
+            if info.file_size > MAX_PREVIEW_BYTES or len(files) >= 5000:
+                files[info.filename] = ""  # still shown, imports not read
+                continue
+            files[info.filename] = zf.read(info).decode("utf-8", "replace")
+    return build_graph(files).as_dict()
 
 
 @router.get("/{project_id}/assets/{kind}")

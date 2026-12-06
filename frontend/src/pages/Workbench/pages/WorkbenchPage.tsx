@@ -24,6 +24,7 @@ import type {
   RunSummary,
   SourceFile,
 } from "../../Projects/types/projectTypes";
+import ArchitecturePanel, { type ArchitectureView } from "../components/ArchitecturePanel";
 import CodeViewer from "../components/CodeViewer";
 import DiffViewer from "../components/DiffViewer";
 import FileExplorer from "../components/FileExplorer";
@@ -34,6 +35,7 @@ import { isRunActive, runBadge } from "../workbenchPresentation";
 
 const TABS: { key: WorkbenchTab; label: string; icon: IconName }[] = [
   { key: "studio", label: "Studio", icon: "code" },
+  { key: "architecture", label: "Architecture", icon: "layers" },
   { key: "pipeline", label: "Pipeline", icon: "pipeline" },
   { key: "diff", label: "Diff", icon: "diff" },
   { key: "results", label: "Results", icon: "beaker" },
@@ -213,6 +215,12 @@ export default function WorkbenchPage() {
     useProjectsStore.getState().refresh();
   };
 
+  const openInStudio = (target: ArchitectureView, path: string) => {
+    setView(target);
+    setSelected((s) => ({ ...s, [target]: path }));
+    setParam("tab", "studio");
+  };
+
   const deleteProject = async () => {
     try {
       await projectsApi.remove(projectId);
@@ -347,6 +355,10 @@ export default function WorkbenchPage() {
             />
           </section>
         </div>
+      )}
+
+      {tab === "architecture" && (
+        <ArchitecturePanel projectId={projectId} runId={run && !active ? run.id : null} onOpenFile={openInStudio} />
       )}
 
       {tab === "pipeline" &&

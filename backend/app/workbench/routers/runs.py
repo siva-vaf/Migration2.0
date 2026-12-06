@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import FileChange, Project, Run, RunArtifact, RunEvent, RunIteration, RunReport, TestResult, User
+from app.tools.architecture_map import build_graph, language_of
 from app.workbench.context import current_user, get_session
 from app.workbench.schemas import (
     FileChangeOut,
@@ -84,6 +85,18 @@ def files(run_id: str, user: User = Depends(current_user), session: Session = De
             FileChange.additions, FileChange.deletions]
     rows = session.execute(select(*cols).where(FileChange.run_id == run_id).order_by(FileChange.path)).all()
     return [FileChangeOut.model_validate(r._mapping) for r in rows]
+
+
+@router.get("/{run_id}/architecture")
+def architecture(run_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict:
+    """Layers and imports of the migrated code, with each file's change, built from the stored files."""
+    _run(session, user, run_id)
+    rows = session.execute(select(FileChange.path, FileChange.change, FileChange.target_text)
+                           .where(FileChange.run_id == run_id, FileChange.is_binary.is_(False))).all()
+    files = {r.path: r.target_text or "" for r in rows if r.change != "deleted" and language_of(r.path)}
+    graph = build_graph(files, {r.path: r.change for r in rows}).as_dict()
+    graph["removed"] = sorted(r.path for r in rows if r.change == "deleted" and language_of(r.path))
+    return graph
 
 
 @router.get("/{run_id}/files/content", response_model=FileDiffOut)

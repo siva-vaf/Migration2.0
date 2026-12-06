@@ -10,7 +10,7 @@ export const routePaths = {
   profile: "/profile",
 } as const;
 
-export type WorkbenchTab = "studio" | "pipeline" | "diff" | "results";
+export type WorkbenchTab = "studio" | "architecture" | "pipeline" | "diff" | "results";
 
 export const workbenchPath = (projectId: string, tab?: WorkbenchTab, runId?: string) => {
   const params = new URLSearchParams();
