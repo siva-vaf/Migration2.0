@@ -89,6 +89,12 @@ class Settings(BaseSettings):
     llm_validate_timeout_s: float = 30.0
     validate_llm_on_submit: bool = True
 
+    # A self-hosted OpenAI-compatible server (vLLM, Ollama ...) offered to every user as a preset in
+    # Settings -> AI Models -> Your own server. The key never leaves the server.
+    vllm_base_url: str = Field(default="", validation_alias=AliasChoices("VLLM_BASE_URL", "MIG_VLLM_BASE_URL"))
+    vllm_api_key: str = Field(default="", validation_alias=AliasChoices("VLLM_API_KEY", "MIG_VLLM_API_KEY"))
+    vllm_model: str = Field(default="", validation_alias=AliasChoices("VLLM_MODEL", "MIG_VLLM_MODEL"))
+
     # Document / prompt sizing
     doc_chunk_chars: int = 4000
     doc_summary_threshold_chars: int = 24_000

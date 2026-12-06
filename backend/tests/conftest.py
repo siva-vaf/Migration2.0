@@ -74,8 +74,8 @@ def make_harness(tmp_path: Path) -> Iterator[Callable[..., Harness]]:
         settings = Settings(_env_file=None, **options)
         harness = Harness(client=None, settings=settings, tmp=tmp_path)  # type: ignore[arg-type]
 
-        def factory(model: str, api_key: str, _settings: Settings) -> FakeLLMClient:
-            llm = FakeLLMClient(responses() if callable(responses) else responses, model=model)
+        def factory(spec, _settings: Settings) -> FakeLLMClient:  # noqa: ANN001
+            llm = FakeLLMClient(responses() if callable(responses) else responses, model=spec.model)
             harness.llms.append(llm)
             return llm
 

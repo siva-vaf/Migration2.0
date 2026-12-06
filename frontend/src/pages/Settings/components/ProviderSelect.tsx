@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import Icon from "../../../components/ui/Icon";
-import TechIcon from "../../../components/ui/TechIcon";
+import ProviderLogo from "./ProviderLogo";
 import type { AiProviderOption } from "../../../config/aiModelSourceOptions";
 import { classNames } from "../../../utils/classNames";
 
@@ -49,6 +49,7 @@ export default function ProviderSelect({
       e.preventDefault();
       choose(active);
     } else if (e.key === "Escape" || e.key === "Tab") {
+      if (open && e.key === "Escape") e.preventDefault(); // close the list, not the dialog around it
       setOpen(false);
     }
   };
@@ -72,7 +73,7 @@ export default function ProviderSelect({
           onClick={() => setOpen((o) => !o)}
           onKeyDown={onKeyDown}
         >
-          <TechIcon name={selected.icon} size={16} />
+          <ProviderLogo provider={selected.id} />
           <span className="pselect-value">{selected.label}</span>
           <Icon name="chevronDown" size={15} className="pselect-caret" />
         </button>
@@ -89,7 +90,7 @@ export default function ProviderSelect({
                 onMouseEnter={() => setActive(i)}
                 onClick={() => choose(i)}
               >
-                <TechIcon name={p.icon} size={16} />
+                <ProviderLogo provider={p.id} />
                 <span className="combo-option-main">{p.label}</span>
                 {p.id === value && <Icon name="check" size={14} className="combo-check" />}
               </li>

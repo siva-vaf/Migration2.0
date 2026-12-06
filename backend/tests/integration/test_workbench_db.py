@@ -66,8 +66,8 @@ def harness(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[TestClie
         conn.execute(text("DROP TABLE IF EXISTS public.alembic_version"))
     db.dispose()
 
-    def factory(model: str, api_key: str, _settings: Settings) -> FakeLLMClient:
-        return FakeLLMClient(build_responses("good"), model=model)
+    def factory(spec, _settings: Settings) -> FakeLLMClient:  # noqa: ANN001
+        return FakeLLMClient(build_responses("good"), model=spec.model)
 
     with TestClient(create_app(settings=settings, llm_factory=factory)) as client:
         yield client, settings, tmp
@@ -112,23 +112,56 @@ def test_auth_flow(harness) -> None:
 def test_models_are_stored_encrypted(harness) -> None:
     client, settings, _ = harness
     headers = _register(client, "keys@example.com")
-    assert client.put("/api/settings/models/primary", headers=headers, json={"model": "gemini-2.5-pro"}).status_code == 400
-    out = client.put("/api/settings/models/primary", headers=headers,
-                     json={"model": "gemini-2.5-pro", "api_key": TEST_API_KEY}).json()
+    gemini = {"name": "Gemini Pro", "location": "cloud", "provider": "gemini", "model": "gemini-2.5-pro"}
+    assert client.post("/api/settings/models", headers=headers, json=gemini).status_code == 422  # key required
+    out = client.post("/api/settings/models", headers=headers, json={**gemini, "api_key": TEST_API_KEY}).json()
     assert out["api_key_hint"] == "••••" + TEST_API_KEY[-4:] and TEST_API_KEY not in str(out)
+    assert out["role"] == "primary"  # the first model becomes the primary
+    assert client.post("/api/settings/models", headers=headers,
+                       json={**gemini, "api_key": TEST_API_KEY}).status_code == 409  # names are unique
     # Changing only the model keeps the stored key.
-    out = client.put("/api/settings/models/primary", headers=headers, json={"model": "gemini-2.5-flash"}).json()
+    out = client.put(f"/api/settings/models/{out['id']}", headers=headers,
+                     json={**gemini, "model": "gemini-2.5-flash"}).json()
     assert out["model"] == "gemini-2.5-flash" and out["api_key_hint"].endswith(TEST_API_KEY[-4:])
-    test = client.post("/api/settings/models/primary/test", headers=headers).json()
-    assert test["ok"] is True
-    slots = client.get("/api/settings/models", headers=headers).json()
-    assert slots["secondary"] is None and slots["primary"]["verified_at"]
+    assert client.post(f"/api/settings/models/{out['id']}/test", headers=headers).json()["ok"] is True
+
+    # Own server: no key needed; the URL is checked.
+    own = {"name": "Qwen local", "location": "self_hosted", "provider": "openai_compatible",
+           "model": "Qwen2.5-32B-Instruct-AWQ"}
+    assert client.post("/api/settings/models", headers=headers, json=own).status_code == 422  # URL required
+    assert client.post("/api/settings/models", headers=headers,
+                       json={**own, "base_url": "ftp://x"}).status_code == 422
+    local = client.post("/api/settings/models", headers=headers,
+                        json={**own, "base_url": "http://192.168.0.100:8001/v1/"}).json()
+    assert local["base_url"] == "http://192.168.0.100:8001/v1" and local["api_key_hint"] == "" and local["role"] is None
+    assert client.post("/api/settings/models", headers=headers,
+                       json={**own, "name": "x", "location": "cloud", "base_url": "http://h"}).status_code == 422
+
+    # Any model can be primary or fallback, but not both.
+    roles = {"primary_id": local["id"], "fallback_id": out["id"]}
+    vault = client.put("/api/settings/models-roles", headers=headers, json=roles).json()
+    assert vault["primary_id"] == local["id"] and vault["fallback_id"] == out["id"]
+    assert {m["name"]: m["role"] for m in vault["models"]} == {"Gemini Pro": "fallback", "Qwen local": "primary"}
+    assert client.put("/api/settings/models-roles", headers=headers,
+                      json={"primary_id": out["id"], "fallback_id": out["id"]}).status_code == 422
+    other = _register(client, "other@example.com")
+    assert client.put("/api/settings/models-roles", headers=other, json={"primary_id": out["id"]}).status_code == 404
+    assert client.delete(f"/api/settings/models/{out['id']}", headers=other).status_code == 404
+
     db = Database(settings)
     with db.engine.connect() as conn:
-        blobs = [bytes(r[0]) for r in conn.execute(text("SELECT api_key_encrypted FROM settings.model_configurations"))]
+        blobs = [bytes(r[0]) for r in conn.execute(text(
+            "SELECT api_key_encrypted FROM settings.model_configurations WHERE api_key_encrypted IS NOT NULL"))]
     db.dispose()
     assert blobs and all(TEST_API_KEY.encode() not in b for b in blobs)
-    assert client.delete("/api/settings/models/secondary", headers=headers).status_code == 404
+    assert client.delete(f"/api/settings/models/{out['id']}", headers=headers).status_code == 204
+    assert client.get("/api/settings/models", headers=headers).json()["fallback_id"] is None
+    # Deleting the primary makes the fallback the new primary.
+    gem = client.post("/api/settings/models", headers=headers, json={**gemini, "api_key": TEST_API_KEY}).json()
+    client.put("/api/settings/models-roles", headers=headers, json={"primary_id": local["id"], "fallback_id": gem["id"]})
+    assert client.delete(f"/api/settings/models/{local['id']}", headers=headers).status_code == 204
+    vault = client.get("/api/settings/models", headers=headers).json()
+    assert vault["primary_id"] == gem["id"] and vault["fallback_id"] is None
     prefs = client.put("/api/settings/preferences", headers=headers,
                        json={"theme": "dark", "editor_font_size": 14, "editor_word_wrap": True,
                              "default_max_repair_iterations": 2}).json()
@@ -139,9 +172,11 @@ def test_models_are_stored_encrypted(harness) -> None:
 def test_project_run_is_stored_in_database(harness) -> None:
     client, settings, tmp = harness
     headers = _register(client, "runner@example.com")
-    for slot, key in (("primary", TEST_API_KEY), ("secondary", SECOND_KEY)):
-        assert client.put(f"/api/settings/models/{slot}", headers=headers,
-                          json={"model": "gemini-2.5-pro", "api_key": key}).status_code == 200
+    ids = [client.post("/api/settings/models", headers=headers,
+                       json={"name": name, "model": "gemini-2.5-pro", "api_key": key}).json()["id"]
+           for name, key in (("Gemini Pro", TEST_API_KEY), ("Gemini Pro (2nd key)", SECOND_KEY))]
+    assert client.put("/api/settings/models-roles", headers=headers,
+                      json={"primary_id": ids[0], "fallback_id": ids[1]}).status_code == 200
 
     zip_path = project_zip(tmp)
     files = {"source_archive": (zip_path.name, zip_path.read_bytes(), "application/zip"),

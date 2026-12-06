@@ -32,7 +32,7 @@ export default function StartRunModal({ open, projectId, onClose, onStarted }: P
     if (!open) return;
     setError(null);
     settingsApi
-      .models()
+      .runSlots()
       .then((s) => {
         setSlots(s);
         if (!s.primary && s.secondary) setOptions((o) => ({ ...o, model_slot: "secondary" }));

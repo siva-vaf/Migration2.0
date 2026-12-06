@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import ModelConfiguration, Project, Run, User
+from app.workbench import model_vault
 from app.graph.nodes import remove_tree
 from app.graph.state import JobContext, JobInputs
 from app.jobs.store import new_job_id
@@ -44,11 +45,14 @@ async def start_run(wb: Workbench, session: Session, user: User, project: Projec
     settings = wb.settings
     if session.scalar(select(Run.id).where(Run.project_id == project.id, Run.status.in_(ACTIVE))):
         raise HTTPException(409, "a run of this project is already in progress")
-    slots = {c.slot: c for c in session.scalars(select(ModelConfiguration).where(ModelConfiguration.user_id == user.id))}
-    chosen = slots.get(model_slot)
+    roles = model_vault.roles(session, user)
+    by_role = {"primary": roles.primary_id, "secondary": roles.fallback_id}
+    chosen = session.get(ModelConfiguration, by_role[model_slot]) if by_role.get(model_slot) else None
     if chosen is None:
-        raise HTTPException(400, f"configure a {model_slot} model in Settings → Models first")
-    other = slots.get("secondary" if model_slot == "primary" else "primary") if use_fallback else None
+        which = "primary" if model_slot == "primary" else "fallback"
+        raise HTTPException(400, f"choose a {which} model in Settings → AI Models first")
+    other_id = by_role["secondary" if model_slot == "primary" else "primary"] if use_fallback else None
+    other = session.get(ModelConfiguration, other_id) if other_id else None
     assets = {a.kind: a for a in project.assets}
     if "source_archive" not in assets:
         raise HTTPException(400, "the project has no source archive")
@@ -56,12 +60,12 @@ async def start_run(wb: Workbench, session: Session, user: User, project: Projec
     if not 0 <= repairs <= settings.max_repair_iterations_cap:
         raise HTTPException(422, f"max_repair_iterations must be between 0 and {settings.max_repair_iterations_cap}")
 
-    api_key = wb.vault.decrypt(chosen.api_key_encrypted)
-    fallback_key = wb.vault.decrypt(other.api_key_encrypted) if other else ""
-    fallback_model = other.model if other else ""
-    if fallback_model == chosen.model and fallback_key == api_key:
-        fallback_model = fallback_key = ""  # same model and key: nothing to fall back to
-    secrets = tuple(dict.fromkeys(k for k in (api_key, fallback_key) if k))
+    spec = model_vault.spec_of(chosen, wb.vault, settings)
+    fallback_spec = model_vault.spec_of(other, wb.vault, settings) if other else None
+    if fallback_spec == spec:
+        fallback_spec = None  # same model, endpoint and key: nothing to fall back to
+    fallback_model = fallback_spec.model if fallback_spec else ""
+    secrets = tuple(dict.fromkeys(k for k in (spec.api_key, fallback_spec.api_key if fallback_spec else "") if k))
 
     run_id = new_job_id()
     paths = wb.store.paths(run_id)
@@ -77,9 +81,9 @@ async def start_run(wb: Workbench, session: Session, user: User, project: Projec
         for secret in secrets:
             registry.register(secret)
         registered = True
-        llm = wb.make_llm(chosen.model, api_key, settings)
-        if fallback_model:
-            llm = FallbackLLMClient(llm, wb.make_llm(fallback_model, fallback_key, settings),
+        llm = wb.make_llm(spec, settings)
+        if fallback_spec:
+            llm = FallbackLLMClient(llm, wb.make_llm(fallback_spec, settings),
                                     token_budget=settings.token_budget, json_retries=settings.llm_json_retries)
         if settings.validate_llm_on_submit:
             try:

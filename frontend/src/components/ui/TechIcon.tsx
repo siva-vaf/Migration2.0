@@ -1,5 +1,6 @@
 // Official technology logos from Simple Icons (CC0), drawn in their brand colour.
 import {
+  siAnthropic,
   siAngular,
   siDjango,
   siDotnet,
@@ -37,6 +38,7 @@ const ICONS = {
   django: siDjango,
   github: siGithub,
   gemini: siGooglegemini,
+  anthropic: siAnthropic,
   springboot: siSpringboot,
   spring: siSpring,
   java: siOpenjdk,

@@ -15,10 +15,11 @@ from app.db.session import Database
 from app.graph.state import ExecutorFactory
 from app.jobs.runner import JobRunner
 from app.llm.base import LLMClient
+from app.llm.spec import ModelSpec
 from app.workbench.security import KeyVault, TokenService
 from app.workbench.store import DbMirroredJobStore
 
-LLMFactory = Callable[[str, str, Settings], LLMClient]
+LLMFactory = Callable[[ModelSpec, Settings], LLMClient]
 
 
 @dataclass

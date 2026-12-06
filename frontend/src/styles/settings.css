@@ -514,3 +514,250 @@
     width: 100%;
   }
 }
+
+/* model vault: primary / fallback pickers */
+.vault-roles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 900px) {
+  .vault-roles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.vault-role {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.vault-role-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.vault-role-head > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vault-role-head strong {
+  font-size: 14.5px;
+  font-weight: 650;
+}
+.vault-role select {
+  height: 40px;
+  width: 100%;
+}
+
+/* model vault: list */
+.vault-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+.vault-head h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+}
+.vault-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 20px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--text-muted);
+  text-align: center;
+  font-size: 13.5px;
+}
+.vault-empty strong {
+  color: var(--text);
+  font-size: 15px;
+}
+.vault-empty .btn {
+  margin-top: 8px;
+}
+.vault-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vault-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.vault-item-primary {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.vault-logo {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+.vault-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.vault-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.vault-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14.5px;
+}
+.role-badge {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 19px;
+}
+.role-primary {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.role-fallback {
+  background: var(--surface-2);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+.vault-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.vault-meta .mono {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.vault-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.vault-state .conn {
+  font-size: 12px;
+}
+.vault-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vault-actions .btn {
+  height: 32px;
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  .vault-item {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .vault-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}
+
+/* add / edit model dialog */
+.mdialog {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.mdialog-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.mdialog-wide {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+@media (max-width: 640px) {
+  .mdialog-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.mdialog input,
+.mdialog .pselect-btn {
+  height: 40px;
+}
+.where-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.where-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.where-card:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.where-card.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.where-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.where-card.on .where-card-head svg:first-child {
+  color: var(--accent);
+}
+.where-card-check {
+  margin-left: auto;
+  color: var(--accent);
+}
+.where-card-text {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.slot-card-name {
+  font-weight: 600;
+}

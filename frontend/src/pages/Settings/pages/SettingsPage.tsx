@@ -10,10 +10,9 @@ import { useToast } from "../../../context/ToastContext";
 import { useEditorPreferencesStore } from "../../../store/editorPreferencesStore";
 import { classNames } from "../../../utils/classNames";
 import { settingsApi } from "../api/settingsApi";
-import ModelConfigurationCard from "../components/ModelConfigurationCard";
-import ModelExecutionFlow from "../components/ModelExecutionFlow";
+import ModelVaultSection from "../components/ModelVaultSection";
 import SettingsTabs, { panelId, tabId, type SettingsTab } from "../components/SettingsTabs";
-import type { ModelSlots, Preferences } from "../types/settingsTypes";
+import type { ModelVault, Preferences } from "../types/settingsTypes";
 
 type Tab = "models" | "appearance" | "editor";
 const TABS: SettingsTab<Tab>[] = [
@@ -33,13 +32,13 @@ export default function SettingsPage() {
   const { showToast } = useToast();
   const { preference, setPreference } = useTheme();
   const editor = useEditorPreferencesStore();
-  const [slots, setSlots] = useState<ModelSlots | null>(null);
+  const [vault, setVault] = useState<ModelVault | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    settingsApi.models().then(setSlots).catch((e: Error) => setError(e.message));
+    settingsApi.models().then(setVault).catch((e: Error) => setError(e.message));
     settingsApi.preferences().then(setPrefs).catch((e: Error) => setError(e.message));
   }, []);
 
@@ -85,20 +84,13 @@ export default function SettingsPage() {
           <section className="settings-section" aria-labelledby="model-config-title">
             <div className="settings-section-head">
               <h2 id="model-config-title">Model configuration</h2>
-              <p>Configure the AI models used by your application migration pipeline.</p>
+              <p>
+                Add the models you can use (cloud providers or your own server), then choose which one is the primary and
+                which the fallback.
+              </p>
             </div>
-            {slots ? (
-              <>
-                <div className="mcards">
-                  <ModelConfigurationCard slot="primary" config={slots.primary} onChange={(c) => setSlots((s) => s && { ...s, primary: c })} />
-                  <ModelConfigurationCard
-                    slot="secondary"
-                    config={slots.secondary}
-                    onChange={(c) => setSlots((s) => s && { ...s, secondary: c })}
-                  />
-                </div>
-                <ModelExecutionFlow slots={slots} />
-              </>
+            {vault ? (
+              <ModelVaultSection vault={vault} onChange={setVault} />
             ) : (
               !error && <LoadingState />
             )}

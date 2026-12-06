@@ -24,6 +24,7 @@ from app.jobs.runner import JobRunner, local_executor_factory, mark_interrupted_
 from app.jobs.store import JobStore, new_job_id, utcnow
 from app.llm.base import LLMClient, LLMError
 from app.llm.fallback import FallbackLLMClient
+from app.llm.spec import ModelSpec
 from app.schemas import JobStatusResponse, SubmitResponse
 from app.security import configure_logging, redact, registry
 from app.tools.pdf_text import InvalidPdfError, validate_pdf
@@ -31,22 +32,35 @@ from app.tools.zip_safe import is_zip_file
 
 logger = logging.getLogger(__name__)
 API = "/api/v1/migrations"
-LLMFactory = Callable[[str, str, Settings], LLMClient]
+LLMFactory = Callable[[ModelSpec, Settings], LLMClient]
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._\-/:]{1,120}$")
 _CHUNK = 1024 * 1024
 FINISHED = frozenset({"completed", "failed"})
 
 
-def gemini_factory(model: str, api_key: str, settings: Settings) -> LLMClient:
-    """Default LLM factory: a :class:`GeminiClient` bound to the user's key (in memory only)."""
-    from app.llm.gemini import GeminiClient
+def model_factory(spec: ModelSpec, settings: Settings) -> LLMClient:
+    """Default LLM factory: the client for ``spec.provider``, bound to the user's key (in memory only)."""
+    common = dict(token_budget=settings.token_budget, json_retries=settings.llm_json_retries,
+                  max_retries=settings.llm_max_retries, request_timeout_s=settings.llm_request_timeout_s,
+                  validate_timeout_s=settings.llm_validate_timeout_s)
+    if spec.provider == "gemini":
+        from app.llm.gemini import GeminiClient
 
-    return GeminiClient(
-        model, api_key, token_budget=settings.token_budget, json_retries=settings.llm_json_retries,
-        max_retries=settings.llm_max_retries, temperature=settings.llm_temperature,
-        backoff_base_s=settings.llm_backoff_base_s, request_timeout_s=settings.llm_request_timeout_s,
-        validate_timeout_s=settings.llm_validate_timeout_s,
-    )
+        return GeminiClient(spec.model, spec.api_key, temperature=settings.llm_temperature,
+                            backoff_base_s=settings.llm_backoff_base_s, **common)
+    if spec.provider == "anthropic":
+        from app.llm.anthropic_client import AnthropicClient
+
+        return AnthropicClient(spec, **common)
+    if spec.provider in ("openai", "azure_openai", "openai_compatible"):
+        from app.llm.openai_compat import OpenAICompatibleClient
+
+        return OpenAICompatibleClient(spec, temperature=settings.llm_temperature,
+                                      backoff_base_s=settings.llm_backoff_base_s, **common)
+    raise LLMError(f"unknown model provider: {spec.provider}")
+
+
+gemini_factory = model_factory  # older name
 
 
 def _links(job_id: str) -> dict[str, str]:
@@ -77,7 +91,7 @@ def create_app(
     settings = settings or get_settings()
     store = JobStore(settings.jobs_dir, settings.recent_events)
     runner = JobRunner(settings)
-    make_llm = llm_factory or gemini_factory
+    make_llm = llm_factory or model_factory
     make_executor = executor_factory or local_executor_factory(settings)
     workbench = None
     if settings.db_enabled:
@@ -182,9 +196,9 @@ def create_app(
             for secret in secrets:
                 registry.register(secret)
             registered = True
-            llm = make_llm(gemini_model, api_key, settings)
+            llm = make_llm(ModelSpec("gemini", gemini_model, api_key), settings)
             if fallback_model:
-                llm = FallbackLLMClient(llm, make_llm(fallback_model, fallback_key, settings),
+                llm = FallbackLLMClient(llm, make_llm(ModelSpec("gemini", fallback_model, fallback_key), settings),
                                         token_budget=settings.token_budget, json_retries=settings.llm_json_retries)
             if settings.validate_llm_on_submit:
                 try:

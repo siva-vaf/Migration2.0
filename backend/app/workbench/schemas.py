@@ -84,24 +84,69 @@ class ProvidersOut(BaseModel):
 
 
 # ------------------------------------------------------------------ settings
-class ModelConfigIn(BaseModel):
-    provider: Literal["gemini"] = "gemini"
-    model: str = Field(pattern=MODEL_NAME)
+Provider = Literal["gemini", "openai", "anthropic", "azure_openai", "openai_compatible"]
+Location = Literal["cloud", "self_hosted"]
+
+
+class ModelIn(BaseModel):
+    """One model for the vault: a cloud provider, or the user's own OpenAI-compatible server."""
+
+    name: str = Field(min_length=1, max_length=80, description="How the model is shown when picking primary/fallback.")
+    location: Location = "cloud"
+    provider: Provider = "gemini"
+    model: str = Field(pattern=MODEL_NAME, description="Model id (Azure: the deployment name).")
+    base_url: str | None = Field(default=None, max_length=500,
+                                 description="Server URL (own server, Azure endpoint, or an OpenAI-compatible proxy).")
+    api_version: str | None = Field(default=None, max_length=40, pattern=r"^[0-9A-Za-z.\-]*$",
+                                    description="Azure OpenAI only, e.g. 2024-10-21.")
     api_key: str | None = Field(default=None, max_length=512, description="Omit to keep the stored key.")
 
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("a name is required")
+        return value
 
-class ModelConfigOut(BaseModel):
-    slot: Slot
+
+class ModelTestIn(ModelIn):
+    """Test a model before saving it. ``id`` lets an edit reuse the stored key."""
+
+    id: uuid.UUID | None = None
+
+
+class ModelOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    location: str
     provider: str
     model: str
-    api_key_hint: str  # "••••abcd"
+    base_url: str | None
+    api_version: str | None
+    api_key_hint: str  # "••••abcd", or "" when no key is stored
+    uses_server_key: bool = Field(description="No key stored; the server's preset key for this URL is used.")
+    role: Literal["primary", "fallback"] | None
     verified_at: datetime | None
     updated_at: datetime
 
 
-class ModelSlotsOut(BaseModel):
-    primary: ModelConfigOut | None
-    secondary: ModelConfigOut | None
+class SelfHostedPreset(BaseModel):
+    base_url: str
+    model: str
+    has_key: bool
+
+
+class ModelVaultOut(BaseModel):
+    models: list[ModelOut]
+    primary_id: uuid.UUID | None
+    fallback_id: uuid.UUID | None
+    self_hosted_preset: SelfHostedPreset | None
+
+
+class ModelRolesIn(BaseModel):
+    primary_id: uuid.UUID | None
+    fallback_id: uuid.UUID | None = None
 
 
 class ModelTestOut(BaseModel):

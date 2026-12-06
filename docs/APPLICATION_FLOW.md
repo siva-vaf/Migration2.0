@@ -4,7 +4,7 @@ How StackShift AI takes an uploaded codebase, migrates it with an AI agent pipel
 
 - **Frontend:** React 19 + Vite (`frontend/`), served on port **8030** in development.
 - **Backend:** FastAPI + LangGraph (`backend/`), port **8020**, PostgreSQL for users, projects, runs and settings.
-- **Model provider:** Google Gemini (primary model, optional fallback model).
+- **Model providers:** Anthropic, OpenAI, Google Gemini, Azure OpenAI, or the user's own OpenAI-compatible server (vLLM, Ollama, LM Studio …). Each user keeps a list of models (the "model vault") and picks one as primary and, optionally, one as fallback.
 
 ---
 
@@ -12,7 +12,7 @@ How StackShift AI takes an uploaded codebase, migrates it with an AI agent pipel
 
 ```mermaid
 flowchart LR
-    A[Sign in / Register] --> B[Settings → AI Models<br/>save primary model + API key]
+    A[Sign in / Register] --> B[Settings → AI Models<br/>add models, pick primary + fallback]
     B --> C[New project<br/>name, migration, stacks,<br/>ZIP + optional PDF]
     C --> D[Start run<br/>model check]
     D --> E[Agent pipeline<br/>runs in the background]
@@ -23,7 +23,7 @@ flowchart LR
 | Step | Where | What happens |
 |---|---|---|
 | 1. Sign in | Login / Register page | Email + password, or GitHub when it is configured on the server. New accounts are sent to Settings → AI Models. |
-| 2. Configure models | Settings → AI Models | Save a **Primary model** (required) and optionally a **Fallback model**: provider, model id, API key. Keys are encrypted (Fernet) before they are stored and are never sent back to the browser — only a `••••abcd` hint. "Test connection" sends a short request with the saved key. |
+| 2. Configure models | Settings → AI Models | **Add model**: where it runs (cloud provider or your own server), provider, model id (Azure: deployment name), server URL / endpoint and API version where needed, API key, and a name. "Test connection" checks the fields before saving. Then choose any entry as the **Primary model** and another as the **Fallback model** (optional). The first model added becomes the primary; deleting the primary makes the fallback the primary. Keys are encrypted (Fernet) and never sent back to the browser — only a `••••abcd` hint. |
 | 3. Create a project | Projects → + New project | Name, migration description (e.g. "Flask to FastAPI"), optional source/target stacks, the project **ZIP** (≤ 200 MB) and an optional technical **PDF** (≤ 25 MB) the agents follow. |
 | 4. Start a run | New project step 2, or "Run again" in the workbench | Choose the model slot, "Fall back automatically" and repair rounds (0–6, default 3). |
 | 5. Watch the run | Workbench → Pipeline | Each agent step with its status and duration, live. |
@@ -39,8 +39,8 @@ flowchart LR
 When a run is started (`POST /api/projects/{id}/runs`, `workbench/launcher.py`):
 
 1. Refuses if a run of the same project is already in progress.
-2. Requires the chosen model slot to be configured.
-3. If "Fall back automatically" is on and the other slot is configured, wraps both models in the fallback client (same model **and** same key counts as no fallback).
+2. Requires the chosen model (primary or fallback, from the user's model roles) to be set.
+3. If "Fall back automatically" is on and the other role is set, wraps both models in the fallback client (same model **and** same key counts as no fallback).
 4. Validates the repair rounds (0 to the server cap, 6).
 5. **Checks the model key** with a short request (30 s timeout). If it fails, the run is not created and the error is shown; the project still exists.
 6. Creates the run (`queued`) and starts the pipeline in the background. The browser is sent to the Pipeline tab.
@@ -112,6 +112,18 @@ In every case the migrated code is kept and can be downloaded. Failed or Partial
 
 ## 6. Primary and fallback model
 
+### Model vault
+
+| Where it runs | Provider | Needs |
+| --- | --- | --- |
+| Cloud | Anthropic | model id, API key (`anthropic` SDK, structured output) |
+| Cloud | OpenAI | model id, API key |
+| Cloud | Google Gemini | model id, API key |
+| Cloud | Azure OpenAI | endpoint, deployment name, API key, API version (default 2024-10-21) |
+| Your own server | OpenAI-compatible (vLLM, Ollama, LM Studio …) | server URL, model name; API key optional |
+
+The server's own model server is set in `backend/.env` with `VLLM_BASE_URL`, `VLLM_API_KEY` and `VLLM_MODEL`. The add dialog pre-fills these for "Your own server", and an entry on that URL without its own key uses `VLLM_API_KEY`. Tables: `settings.model_configurations` (one row per entry) and `settings.model_roles` (primary_id, fallback_id per user).
+
 ```mermaid
 flowchart LR
     P[Migration pipeline] --> M1[Primary model] --> R[Pipeline response]
@@ -161,6 +173,7 @@ The Results tab can also export one self-contained **HTML report** or print it t
 
 ## 9. Known limits
 
-- Single provider: Google Gemini.
+- Own-server models: the backend calls the URL the user enters, so it must be able to reach that host (and any user can make the backend call a host on its network — keep the app on a trusted network).
+- Claude models need the `anthropic` Python package on the backend (`pip install -r requirements.txt`).
 - Tests run with the tools installed on the backend machine (its Python version, its Java, no database server).
 - A container-based executor (`DockerExecutor`) is designed for but not implemented; it would allow testing on the exact target version with a database.

@@ -87,25 +87,47 @@ class User(Base):
 
 # ============================================================== settings
 class ModelConfiguration(Base):
-    """One model slot per user: ``primary`` (required to run) and ``secondary`` (fallback)."""
+    """One model in a user's model list ("vault"): a cloud provider or the user's own server.
+
+    Which entry is the primary model and which the fallback is kept in :class:`ModelRoles`.
+    """
 
     __tablename__ = "model_configurations"
     __table_args__ = (
-        UniqueConstraint("user_id", "slot"),
-        CheckConstraint("slot IN ('primary', 'secondary')", name="slot"),
-        CheckConstraint("provider IN ('gemini')", name="provider"),
+        UniqueConstraint("user_id", "name"),
+        CheckConstraint("provider IN ('gemini', 'openai', 'anthropic', 'azure_openai', 'openai_compatible')",
+                        name="provider"),
+        CheckConstraint("location IN ('cloud', 'self_hosted')", name="location"),
         {"schema": "settings"},
     )
 
     id: Mapped[uuid.UUID] = _uuid()
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id", ondelete="CASCADE"), nullable=False)
-    slot: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    location: Mapped[str] = mapped_column(String(20), nullable=False, default="cloud")
     provider: Mapped[str] = mapped_column(String(30), nullable=False, default="gemini")
     model: Mapped[str] = mapped_column(String(120), nullable=False)
-    api_key_encrypted: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    base_url: Mapped[str | None] = mapped_column(String(500))
+    api_version: Mapped[str | None] = mapped_column(String(40))
+    # Empty for a self-hosted server that needs no key.
+    api_key_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
     api_key_last4: Mapped[str] = mapped_column(String(8), nullable=False, default="")
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class ModelRoles(Base):
+    """Which of a user's models runs first (primary) and which takes over on failure (fallback)."""
+
+    __tablename__ = "model_roles"
+    __table_args__ = ({"schema": "settings"},)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id", ondelete="CASCADE"), primary_key=True)
+    primary_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("settings.model_configurations.id", ondelete="SET NULL"))
+    fallback_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("settings.model_configurations.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime] = _updated()
 
 

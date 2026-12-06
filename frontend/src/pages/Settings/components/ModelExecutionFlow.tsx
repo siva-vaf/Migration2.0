@@ -23,8 +23,9 @@ const Arrow = ({ label }: { label?: string }) => (
  * Static: it shows configuration, not live activity.
  */
 export default function ModelExecutionFlow({ slots }: { slots: ModelSlots }) {
-  const primary = slots.primary?.model;
-  const fallback = slots.secondary?.model;
+  const name = (m: ModelSlots["primary"]) => m && `${m.name}${m.name === m.model ? "" : ` · ${m.model}`}`;
+  const primary = name(slots.primary);
+  const fallback = name(slots.secondary);
   return (
     <section className="mflow" aria-labelledby="mflow-title">
       <h3 id="mflow-title">How runs use these models</h3>
@@ -54,7 +55,7 @@ export default function ModelExecutionFlow({ slots }: { slots: ModelSlots }) {
         </li>
         <li>
           <Icon name="info" size={13} />
-          Needs a configured fallback model and “Fall back automatically” switched on when the run starts. Invalid model
+          Needs a fallback model chosen above and “Fall back automatically” switched on when the run starts. Invalid model
           output and the token budget never trigger a switch.
         </li>
       </ul>

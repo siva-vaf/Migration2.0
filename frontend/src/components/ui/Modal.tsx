@@ -13,7 +13,8 @@ interface ModalProps {
 export default function Modal({ open, title, onClose, footer, wide, children }: ModalProps) {
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // A control inside that handled Escape itself (e.g. closing a suggestion list) prevents the default.
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);

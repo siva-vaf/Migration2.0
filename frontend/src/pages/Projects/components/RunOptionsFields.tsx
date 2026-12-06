@@ -2,7 +2,7 @@
 import { Link } from "react-router-dom";
 import { Alert } from "../../../components/ui/FeedbackStates";
 import Icon from "../../../components/ui/Icon";
-import { MAX_REPAIR_ITERATIONS } from "../../../config/aiModelSourceOptions";
+import { MAX_REPAIR_ITERATIONS, providerOption } from "../../../config/aiModelSourceOptions";
 import { routePaths } from "../../../routes/routePaths";
 import { classNames } from "../../../utils/classNames";
 import { formatDateTime } from "../../../utils/formatters";
@@ -24,8 +24,9 @@ export default function RunOptionsFields({
   if (configured.length === 0) {
     return (
       <Alert tone="warn" title="No model configured">
-        Add your primary model and its API key in <Link to={`${routePaths.settings}?tab=models`}>Settings → AI Models</Link>{" "}
-        first. Keys are stored encrypted and used only while a migration runs.
+        Add a model and choose your primary model in{" "}
+        <Link to={`${routePaths.settings}?tab=models`}>Settings → AI Models</Link> first. Keys are stored encrypted and used
+        only while a migration runs.
       </Alert>
     );
   }
@@ -53,9 +54,11 @@ export default function RunOptionsFields({
               </span>
               {cfg ? (
                 <>
-                  <span className="mono">{cfg.model}</span>
+                  <span className="slot-card-name">{cfg.name}</span>
+                  <span className="mono small">{cfg.model}</span>
                   <span className="muted small">
-                    Gemini · key {cfg.api_key_hint}
+                    {cfg.location === "self_hosted" ? "Own server" : providerOption(cfg.provider).label}
+                    {cfg.api_key_hint ? ` · key ${cfg.api_key_hint}` : ""}
                     {cfg.verified_at ? ` · tested ${formatDateTime(cfg.verified_at)}` : " · not tested"}
                   </span>
                 </>
@@ -78,8 +81,8 @@ export default function RunOptionsFields({
           <strong>Fall back automatically</strong>
           <span className="muted small">
             {other
-              ? `If ${slots[value.model_slot]?.model} hits its quota or fails, continue with ${other.model}.`
-              : "Configure the other model slot to enable a fallback."}
+              ? `If ${slots[value.model_slot]?.name} hits its quota or fails, continue with ${other.name}.`
+              : "Choose a fallback model in Settings → AI Models to enable this."}
           </span>
         </span>
       </label>

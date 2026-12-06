@@ -13,12 +13,18 @@ export default function ModelCombobox({
   options,
   error,
   disabled,
+  label = "Model",
+  placeholder = "e.g. gemini-2.5-pro",
+  hint = "Pick a suggestion or enter any model id.",
 }: {
   value: string;
   onChange: (value: string) => void;
   options: AiModelOption[];
   error?: string | null;
   disabled?: boolean;
+  label?: string;
+  placeholder?: string;
+  hint?: string;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -60,7 +66,7 @@ export default function ModelCombobox({
   return (
     <div className={classNames("field", error && "field-invalid")}>
       <label className="field-label" htmlFor={`${id}-input`}>
-        Model
+        {label}
       </label>
       <div className="combo">
         <input
@@ -75,7 +81,7 @@ export default function ModelCombobox({
           aria-describedby={describedBy}
           autoComplete="off"
           spellCheck={false}
-          placeholder="e.g. gemini-2.5-pro"
+          placeholder={placeholder}
           value={value}
           disabled={disabled}
           onChange={(e) => {
@@ -132,7 +138,7 @@ export default function ModelCombobox({
         )}
       </div>
       <span id={describedBy} className={error ? "field-error" : "field-hint"} role={error ? "alert" : undefined}>
-        {error ?? "Pick a suggestion or enter any model id."}
+        {error ?? hint}
       </span>
     </div>
   );

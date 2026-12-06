@@ -64,7 +64,7 @@ def test_invalid_credentials_fail_fast_with_400(make_harness, tmp_path: Path) ->
     from app.main import create_app
     from fastapi.testclient import TestClient
 
-    def bad_factory(model, key, settings):  # noqa: ANN001
+    def bad_factory(spec, settings):  # noqa: ANN001
         return FakeLLMClient({}, valid_credentials=False)
 
     with TestClient(create_app(settings=harness.settings, llm_factory=bad_factory)) as client:
@@ -82,8 +82,8 @@ def test_fallback_model_used_when_primary_check_fails(make_harness) -> None:
     from app.main import create_app
     from fastapi.testclient import TestClient
 
-    def factory(model, key, settings):  # noqa: ANN001
-        return FakeLLMClient(build_responses(), model=model, valid_credentials=model != "gemini-2.5-pro")
+    def factory(spec, settings):  # noqa: ANN001
+        return FakeLLMClient(build_responses(), model=spec.model, valid_credentials=spec.model != "gemini-2.5-pro")
 
     with TestClient(create_app(settings=harness.settings, llm_factory=factory)) as client:
         harness.client = client
@@ -105,9 +105,9 @@ def test_fallback_with_its_own_api_key(make_harness) -> None:
     fallback_key = "AIzaFALLBACK-key-0123456789abcdef"
     used: list[tuple[str, str]] = []
 
-    def factory(model, key, settings):  # noqa: ANN001
-        used.append((model, key))
-        return FakeLLMClient(build_responses(), model=model, valid_credentials=key == fallback_key)
+    def factory(spec, settings):  # noqa: ANN001
+        used.append((spec.model, spec.api_key))
+        return FakeLLMClient(build_responses(), model=spec.model, valid_credentials=spec.api_key == fallback_key)
 
     with TestClient(create_app(settings=harness.settings, llm_factory=factory)) as client:
         harness.client = client
