@@ -131,6 +131,12 @@ class Settings(BaseSettings):
         root = Path(self.data_dir)
         return (root if root.is_absolute() else BACKEND_DIR / root) / "jobs"
 
+    @property
+    def projects_dir(self) -> Path:
+        """Copies of each project's uploaded files, kept until the project is deleted (data/projects/{id})."""
+        root = Path(self.data_dir)
+        return (root if root.is_absolute() else BACKEND_DIR / root) / "projects"
+
 
 @lru_cache
 def get_settings() -> Settings:

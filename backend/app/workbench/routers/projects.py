@@ -20,6 +20,7 @@ from app.db.models import Project, ProjectAsset, Run, User
 from app.tools.pdf_text import InvalidPdfError, validate_pdf
 from app.workbench.context import Workbench, current_user, get_session, get_workbench
 from app.workbench.launcher import ACTIVE, start_run
+from app.workbench.project_files import remove_project_files, save_project_files
 from app.workbench.schemas import (
     AssetOut,
     DashboardStatsOut,
@@ -146,6 +147,7 @@ async def create_project(
     except IntegrityError:
         raise HTTPException(409, "you already have a project with this name") from None
     session.refresh(project)
+    save_project_files(wb.settings.projects_dir, project)
     return _out(session, project)
 
 
@@ -171,11 +173,13 @@ def update_project(project_id: uuid.UUID, body: ProjectPatchIn, user: User = Dep
 
 @router.delete("/{project_id}", status_code=204)
 def delete_project(project_id: uuid.UUID, user: User = Depends(current_user),
-                   session: Session = Depends(get_session)) -> None:
+                   wb: Workbench = Depends(get_workbench), session: Session = Depends(get_session)) -> None:
     project = _project(session, user, project_id)
     if session.scalar(select(Run.id).where(Run.project_id == project.id, Run.status.in_(ACTIVE))):
         raise HTTPException(409, "wait for the running migration to finish before deleting the project")
     session.delete(project)
+    session.flush()
+    remove_project_files(wb.settings.projects_dir, project_id)
 
 
 @router.get("/{project_id}/source-files", response_model=list[SourceFileOut])

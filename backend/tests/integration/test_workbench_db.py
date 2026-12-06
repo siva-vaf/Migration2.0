@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import time
+import uuid
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -150,6 +151,9 @@ def test_project_run_is_stored_in_database(harness) -> None:
     assert resp.status_code == 201, resp.text
     project = resp.json()
     assert {a["kind"] for a in project["assets"]} == {"source_archive", "technical_document"}
+    folder = settings.projects_dir / project["id"]  # readable copies, kept until the project is deleted
+    assert (folder / zip_path.name).read_bytes() == zip_path.read_bytes()
+    assert (folder / "guide.pdf").read_bytes() == sample_pdf()
     assert client.post("/api/projects", headers=headers, data=data, files=files).status_code == 409
 
     listing = client.get(f"/api/projects/{project['id']}/source-files", headers=headers).json()
@@ -213,5 +217,16 @@ def test_project_run_is_stored_in_database(harness) -> None:
     db.dispose()
     assert TEST_API_KEY not in dump and SECOND_KEY not in dump
 
+    # A server start restores missing copies from the database and drops folders of deleted projects.
+    from app.workbench.setup import sync_files
+
+    stray = settings.projects_dir / str(uuid.uuid4())
+    stray.mkdir()
+    (folder / "guide.pdf").unlink()
+    sync_files(client.app.state.workbench)
+    assert (folder / "guide.pdf").read_bytes() == sample_pdf()
+    assert not stray.exists()
+
     assert client.delete(f"/api/projects/{project['id']}", headers=headers).status_code == 204
+    assert not folder.exists()
     assert client.get(f"/api/runs/{run_id}", headers=headers).status_code == 404

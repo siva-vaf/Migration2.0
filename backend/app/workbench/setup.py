@@ -37,6 +37,17 @@ def include_routers(app: FastAPI) -> None:
         app.include_router(module.router)
 
 
+def sync_files(wb: Workbench) -> None:
+    """Bring data/projects in line with the uploads stored in the database (never stops the server)."""
+    from app.workbench.project_files import sync_project_files
+
+    try:
+        with wb.db.session() as session:
+            sync_project_files(wb.settings.projects_dir, session)
+    except Exception:  # noqa: BLE001 - a disk problem must not keep the API down
+        logger.exception("could not sync project files to %s", wb.settings.projects_dir)
+
+
 def recover_runs(wb: Workbench) -> None:
     """Runs left queued/running by a previous server process.
 

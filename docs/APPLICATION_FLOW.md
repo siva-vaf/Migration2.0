@@ -30,6 +30,8 @@ flowchart LR
 | 6. Review | Workbench → Results, Diff, Studio | Verdict, test results, how-to-fix suggestions, side-by-side diff of every file, original and migrated code. |
 | 7. Take the result | Download | Migrated project ZIP plus reports (HTML report and PDF via print). |
 
+**Where uploads are stored.** The ZIP and PDF are saved in the database (`workspace.project_assets`), and a readable copy is written to `backend/data/projects/<project id>/` under the original file names. Both stay until the user deletes the project; then the rows and the folder are removed. At every server start the folder is checked against the database: missing copies are restored and folders of deleted projects are removed. During a run, a temporary working copy is also written to `backend/data/jobs/<run id>/`, which is deleted when the run's results are saved (set `MIG_KEEP_JOB_FILES=true` to keep it).
+
 ---
 
 ## 2. Starting a run (backend checks)
@@ -152,6 +154,7 @@ The Results tab can also export one self-contained **HTML report** or print it t
 
 - API keys are encrypted at rest, never returned to the browser, redacted from logs, errors and reports, and kept out of browser storage.
 - Uploaded ZIPs are extracted safely (no path traversal); the original source stays read-only.
+- Each user sees only their own projects, uploads and runs (checked by the backend on every request). The copies in `backend/data/projects/` are plain files on the server: anyone with access to the server's disk can read them.
 - Test commands are allow-listed and run without a shell, with timeouts and no host secrets. This is **not** an isolation boundary: only run code you trust on the backend machine.
 
 ---
