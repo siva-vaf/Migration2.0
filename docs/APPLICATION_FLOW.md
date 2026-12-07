@@ -13,7 +13,7 @@ How StackShift AI takes an uploaded codebase, migrates it with an AI agent pipel
 ```mermaid
 flowchart LR
     A[Sign in / Register] --> B[Settings → AI Models<br/>add models, pick primary + fallback]
-    B --> C[New project<br/>name, migration, stacks,<br/>ZIP + optional PDF]
+    B --> C[New project<br/>name, migration, stacks,<br/>ZIP or GitHub repo,<br/>optional PDF + tests]
     C --> D[Start run<br/>model check]
     D --> E[Agent pipeline<br/>runs in the background]
     E --> F[Workbench<br/>Pipeline · Diff · Studio · Results]
@@ -24,11 +24,15 @@ flowchart LR
 |---|---|---|
 | 1. Sign in | Login / Register page | Email + password, or GitHub when it is configured on the server. New accounts are sent to Settings → AI Models. |
 | 2. Configure models | Settings → AI Models | **Add model**: where it runs (cloud provider or your own server), provider, model id (Azure: deployment name), server URL / endpoint and API version where needed, API key, and a name. "Test connection" checks the fields before saving. Then choose any entry as the **Primary model** and another as the **Fallback model** (optional). The first model added becomes the primary; deleting the primary makes the fallback the primary. Keys are encrypted (Fernet) and never sent back to the browser — only a `••••abcd` hint. |
-| 3. Create a project | Projects → + New project | Name, migration description (e.g. "Flask to FastAPI"), optional source/target stacks, the project **ZIP** (≤ 200 MB) and an optional technical **PDF** (≤ 25 MB) the agents follow. |
+| 3. Create a project | Projects → + New project | Name, migration description (e.g. "Flask to FastAPI"), optional source/target stacks. **Codebase source:** upload the project **ZIP** (≤ 200 MB) or **connect GitHub** and pick a repository and branch. Optional with either: a technical **PDF** (≤ 25 MB) the agents follow, and a ZIP of **extra test files**. |
 | 4. Start a run | New project step 2, or "Run again" in the workbench | Choose the model slot, "Fall back automatically" and repair rounds (0–6, default 3). |
 | 5. Watch the run | Workbench → Pipeline | Each agent step with its status and duration, live. |
 | 6. Review | Workbench → Results, Diff, Studio | Verdict, test results, how-to-fix suggestions, side-by-side diff of every file, original and migrated code. |
 | 7. Take the result | Download | Migrated project ZIP plus reports (HTML report and PDF via print). |
+
+**Importing from GitHub.** "Connect GitHub repository" sends the user through GitHub's OAuth page (scope `repo`, needed to read private repositories; the app never writes to them) and back to the wizard. The token is stored Fernet-encrypted in `identity.github_connections` and is used only by the backend. The wizard lists the account's repositories (search by name, owner or description) and their branches. When the project is created, the backend takes the branch's latest commit, downloads it as a ZIP and stores it like an upload; the project records the repository, branch and commit (shown in the project header). Disconnect removes the token and revokes it at GitHub; a token revoked on GitHub ends the connection the next time it is used. GitHub uses the same OAuth app as GitHub sign-in (`MIG_GITHUB_CLIENT_ID` / `MIG_GITHUB_CLIENT_SECRET`). Signing in with GitHub asks for the same access and stores the connection, so those users see their repositories straight away and the wizard opens on the GitHub source; accounts that signed in with GitHub before this existed connect once.
+
+**Extra test files.** The optional test ZIP is merged into the code: each file keeps its path relative to the project root (`tests/test_api.py` lands at `<project>/tests/test_api.py`), and a file with the same path as one in the code replaces it. The test ZIP is also kept as uploaded (`test_archive` asset).
 
 **Where uploads are stored.** The ZIP and PDF are saved in the database (`workspace.project_assets`), and a readable copy is written to `backend/data/projects/<project id>/` under the original file names. Both stay until the user deletes the project; then the rows and the folder are removed. At every server start the folder is checked against the database: missing copies are restored and folders of deleted projects are removed. During a run, a temporary working copy is also written to `backend/data/jobs/<run id>/`, which is deleted when the run's results are saved (set `MIG_KEEP_JOB_FILES=true` to keep it).
 
@@ -93,6 +97,7 @@ flowchart TD
 - Only allow-listed tools can be run (`python`, `pip`, `pytest`, `node`, `npm`, `java`, `mvn`, `gradle`, `go`, `dotnet`, `cargo`, `make`, …), without a shell, with timeouts, and with a minimal environment (no host secrets or database credentials are passed in).
 - **No database is created.** Tests that use SQLite or in-memory data work; tests that need a real database server fail with a connection error, which is classified as `environment` and not repaired.
 - **Missing tools** (e.g. no Java installed for a Java project): the commands fail with "not found". The code is still migrated, but it cannot be verified, so the run cannot be marked Passed. The Pipeline and Results tabs then show a bold notice, for example **"Java (JDK) and Maven are not available on the server. Download the code to your machine and test it manually."**, with a download button. The same line is in the reports (`missing_tools` in `test_report.json`).
+  The AI also writes **`manual_testing_guide.md`** for that project, from its files, build manifests, runbook and technical document: prerequisites with versions, setup, build, running the tests, starting the app, behaviour to check by hand (requests and expected results) and troubleshooting. The notice has a **Download testing guide** button, and the guide is the first document in Results and in the result ZIP. If the model cannot answer, a shorter guide is built from the runbook.
 
 ---
 
@@ -135,9 +140,9 @@ UPDATE settings.model_catalog SET is_active = false WHERE provider = 'openai' AN
 
 `model` is the id sent to the provider (Azure: the deployment name; own server: the name the server serves). The list is read on every page load, so no restart is needed.
 
-Deleted or inactive entries disappear from the list, but models users already added keep working (they store the model id). `VLLM_MODEL` is added to the catalog at startup. For Azure the catalog lists deployment names.
+Deleted or inactive entries disappear from the list, but models users already added keep working (they store the model id). A self-hosted model is listed like any other: add a row with provider `openai_compatible` and the model name your server serves. For Azure the catalog lists deployment names.
 
-The server's own model server is set in `backend/.env` with `VLLM_BASE_URL`, `VLLM_API_KEY` and `VLLM_MODEL`. The add dialog pre-fills these for "Your own server", and an entry on that URL without its own key uses `VLLM_API_KEY`. Tables: `settings.model_configurations` (one row per entry) and `settings.model_roles` (primary_id, fallback_id per user).
+Users enter their own server's URL (and an API key only if the server needs one) in the add dialog; nothing about it is set in `backend/.env`. Tables: `settings.model_configurations` (one row per entry) and `settings.model_roles` (primary_id, fallback_id per user).
 
 ```mermaid
 flowchart LR
@@ -187,6 +192,7 @@ Shown in **Workbench → Results** and included in the downloadable ZIP:
 |---|---|
 | `migration_report.md` | Summary, result and "How to fix" |
 | `unresolved_issues.md` | Remaining problems with suggested fixes |
+| `manual_testing_guide.md` | Only when a tool is missing on the server: how to build and test this project by hand |
 | `test_report.md` / `test_report.json` | Per-test results: original vs migrated |
 | `architecture_comparison.md` | Source vs target architecture |
 | `dependency_changes.md` | Dependency changes |

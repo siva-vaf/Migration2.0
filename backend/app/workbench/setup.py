@@ -14,7 +14,7 @@ from app.graph.state import ExecutorFactory
 from app.jobs.runner import JobRunner
 from app.workbench.context import LLMFactory, Workbench
 from app.workbench.launcher import ACTIVE, after_run
-from app.workbench.routers import auth, projects, runs
+from app.workbench.routers import auth, github, projects, runs
 from app.workbench.routers import settings as settings_router
 from app.workbench.security import KeyVault, TokenService
 from app.workbench.store import DbMirroredJobStore
@@ -33,7 +33,7 @@ def build_workbench(settings: Settings, runner: JobRunner, make_llm: LLMFactory,
 
 
 def include_routers(app: FastAPI) -> None:
-    for module in (auth, settings_router, projects, runs):
+    for module in (auth, github, settings_router, projects, runs):
         app.include_router(module.router)
 
 
@@ -76,14 +76,3 @@ def recover_runs(wb: Workbench) -> None:
                     run.status, run.phase, run.overall_status = "failed", "done", "FAILED"
                     run.errors = [*run.errors, "Run interrupted by a server restart; start it again."]
         logger.info("run %s: recovered after restart", run_id)
-
-
-def sync_catalog(wb: Workbench) -> None:
-    """Make sure the server's own model (VLLM_MODEL) is in the model catalog."""
-    from app.workbench.model_vault import add_preset_to_catalog
-
-    try:
-        with wb.db.session() as session:
-            add_preset_to_catalog(session, wb.settings)
-    except Exception:  # noqa: BLE001
-        logger.exception("could not add the self-hosted preset model to the catalog")

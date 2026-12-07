@@ -77,7 +77,7 @@ def test_pause_signal_lists_both_models_with_their_return_time() -> None:
     assert models["fallback"]["available_at"] is None and "rate limit" in models["fallback"]["reason"]
     back = datetime.fromisoformat(exc.value.available_at) - datetime.fromisoformat(
         datetime.now().astimezone().isoformat())
-    assert 3500 < back.total_seconds() <= 3600
+    assert 3500 < back.total_seconds() <= 3601  # clock resolution on Windows
 
 
 def test_other_model_errors_do_not_pause() -> None:

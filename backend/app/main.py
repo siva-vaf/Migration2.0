@@ -106,11 +106,10 @@ def create_app(
             workbench.db.upgrade()
         mark_interrupted_jobs(store)
         if workbench is not None:
-            from app.workbench.setup import recover_runs, sync_catalog, sync_files
+            from app.workbench.setup import recover_runs, sync_files
 
             recover_runs(workbench)
             sync_files(workbench)
-            sync_catalog(workbench)
         yield
         runner.shutdown(wait=False)
         if workbench is not None:

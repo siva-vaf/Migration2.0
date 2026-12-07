@@ -12,7 +12,6 @@ import type {
   ModelLocation,
   ModelTestResult,
   ProviderId,
-  SelfHostedPreset,
 } from "../types/settingsTypes";
 import ProviderSelect from "./ProviderSelect";
 import SecureApiKeyInput from "./SecureApiKeyInput";
@@ -21,11 +20,6 @@ const MAX_KEY_LENGTH = 512; // backend ModelIn.api_key
 const MAX_NAME_LENGTH = 80;
 
 type Errors = Partial<Record<"name" | "model" | "url" | "key" | "version" | "form", string>>;
-
-function sameUrl(a: string, b: string) {
-  const clean = (u: string) => u.trim().replace(/\/+$/, "").replace(/\/v1$/, "").toLowerCase();
-  return !!a && !!b && clean(a) === clean(b);
-}
 
 /**
  * Add a model to the vault, or edit one: where it runs (cloud provider or the user's own
@@ -36,7 +30,6 @@ function sameUrl(a: string, b: string) {
 export default function ModelDialog({
   open,
   entry,
-  preset,
   catalog,
   takenNames,
   onClose,
@@ -45,7 +38,6 @@ export default function ModelDialog({
   open: boolean;
   /** The entry to edit, or null to add one. */
   entry: ModelEntry | null;
-  preset: SelfHostedPreset | null;
   /** Active catalog models (all providers). */
   catalog: CatalogModel[];
   /** Names already used by the user's other entries. */
@@ -100,7 +92,6 @@ export default function ModelDialog({
   const selfHosted = location === "self_hosted";
   // The stored key is kept only while the provider stays the same (the server clears it otherwise).
   const keptKey = entry && entry.provider === provider ? entry.api_key_hint || null : null;
-  const serverKey = selfHosted && !!preset?.has_key && sameUrl(baseUrl, preset.base_url);
   // The entry's current model stays selectable even if it was retired from the catalog since.
   const options: { model: string; label: string; description: string }[] = [...listed(provider)];
   if (entry && entry.provider === provider && entry.model && !options.some((m) => m.model === entry.model))
@@ -116,8 +107,8 @@ export default function ModelDialog({
     setErrors({});
     if (next === "self_hosted") {
       setProvider("openai_compatible");
-      setBaseUrl(preset?.base_url ?? "");
-      setModel(firstModel("openai_compatible", preset?.model));
+      setBaseUrl("");
+      setModel(firstModel("openai_compatible"));
     } else {
       setProvider("anthropic");
       setBaseUrl("");
@@ -206,7 +197,7 @@ export default function ModelDialog({
     }
   };
 
-  const keyPlaceholder = serverKey ? "Leave empty to use the server's key" : option.keyPlaceholder;
+  const keyPlaceholder = option.keyPlaceholder;
 
   return (
     <Modal
@@ -289,9 +280,7 @@ export default function ModelDialog({
               <span className={errors.url ? "field-error" : "field-hint"} role={errors.url ? "alert" : undefined}>
                 {errors.url ??
                   (selfHosted
-                    ? preset && sameUrl(baseUrl, preset.base_url)
-                      ? "The model server set up for this app (VLLM_BASE_URL). The backend must be able to reach it."
-                      : "The OpenAI-compatible base URL. The backend must be able to reach it."
+                    ? "The OpenAI-compatible base URL, e.g. http://192.168.0.100:8001/v1. The backend must be able to reach it."
                     : "Shown under Keys and Endpoint in the Azure portal.")}
               </span>
             </label>
@@ -348,10 +337,7 @@ export default function ModelDialog({
             />
             {selfHosted && !keptKey && !errors.key && (
               <span className="field-hint">
-                Optional.{" "}
-                {serverKey
-                  ? "Empty: the key set on the server (VLLM_API_KEY) is used."
-                  : "Only if your server was started with an API key."}
+                Optional. Only if your server was started with an API key.
               </span>
             )}
           </div>

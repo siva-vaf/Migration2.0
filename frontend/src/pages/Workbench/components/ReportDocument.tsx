@@ -8,6 +8,7 @@ import { classNames } from "../../../utils/classNames";
 export const DOC_LABELS: Record<string, string> = {
   "migration_report.md": "Summary",
   "unresolved_issues.md": "Issues & how to fix",
+  "manual_testing_guide.md": "Manual testing guide",
   "test_report.md": "Test report",
   "architecture_comparison.md": "Architecture",
   "dependency_changes.md": "Dependencies",
@@ -18,6 +19,7 @@ export const DOC_LABELS: Record<string, string> = {
 /** Tab order: what a reader needs first. JSON stays downloadable but is not a reading tab. */
 export const DOC_ORDER = [
   "migration_report.md",
+  "manual_testing_guide.md",
   "unresolved_issues.md",
   "test_report.md",
   "architecture_comparison.md",

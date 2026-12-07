@@ -129,9 +129,8 @@ export default function ModelVaultSection({ vault, onChange }: { vault: ModelVau
           <Icon name="cpu" size={22} />
           <strong>No models yet</strong>
           <span>
-            Add a cloud model (Anthropic, OpenAI, Google Gemini, Azure OpenAI) or your own server
-            {vault.self_hosted_preset ? ` (${hostOf(vault.self_hosted_preset.base_url)} is set up on this server)` : ""}. The
-            first model you add becomes the primary.
+            Add a cloud model (Anthropic, OpenAI, Google Gemini, Azure OpenAI) or your own server. The first model you
+            add becomes the primary.
           </span>
           <Button variant="primary" icon="plus" onClick={() => setDialog({ entry: null })}>
             Add model
@@ -160,8 +159,6 @@ export default function ModelVaultSection({ vault, onChange }: { vault: ModelVau
                         <>
                           key <span className="mono">{m.api_key_hint}</span>
                         </>
-                      ) : m.uses_server_key ? (
-                        "server's key"
                       ) : (
                         "no key"
                       )}
@@ -210,7 +207,6 @@ export default function ModelVaultSection({ vault, onChange }: { vault: ModelVau
       <ModelDialog
         open={dialog !== null}
         entry={dialog?.entry ?? null}
-        preset={vault.self_hosted_preset}
         catalog={catalog}
         takenNames={options.filter((m) => m.id !== dialog?.entry?.id).map((m) => m.name)}
         onClose={() => setDialog(null)}

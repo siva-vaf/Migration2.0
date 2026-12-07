@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 
 from app.db.models import User, UserPreference
 from app.workbench.context import Workbench, current_user, get_session, get_workbench
+from app.workbench import github
+from app.workbench.routers import github as github_routes
 from app.workbench.schemas import (
     LoginIn,
     PasswordChangeIn,
@@ -30,9 +32,7 @@ from app.workbench.security import hash_password, verify_password
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-GITHUB_AUTHORIZE = "https://github.com/login/oauth/authorize"
-GITHUB_TOKEN = "https://github.com/login/oauth/access_token"
-GITHUB_API = "https://api.github.com"
+GITHUB_AUTHORIZE = github.AUTHORIZE_URL
 _STATE_AUDIENCE = "github-oauth-state"
 
 
@@ -130,44 +130,41 @@ def github_login(wb: Workbench = Depends(get_workbench)) -> RedirectResponse:
                         "exp": datetime.now(timezone.utc) + timedelta(minutes=10)},
                        wb.settings.jwt_secret, algorithm="HS256")
     query = urlencode({"client_id": wb.settings.github_client_id, "redirect_uri": _callback_url(wb),
-                       "scope": "read:user user:email", "state": state, "allow_signup": "true"})
+                       # Also repository read access, so a GitHub sign-in lists the user's repositories
+                       # in New project without a second "Connect GitHub" step.
+                       "scope": github.CONNECT_SCOPES, "state": state, "allow_signup": "true"})
     return RedirectResponse(f"{GITHUB_AUTHORIZE}?{query}", 302)
-
-
-def _github_profile(wb: Workbench, code: str) -> tuple[dict, str]:
-    with httpx.Client(timeout=15) as client:
-        token = client.post(GITHUB_TOKEN, headers={"Accept": "application/json"}, data={
-            "client_id": wb.settings.github_client_id, "client_secret": wb.settings.github_client_secret,
-            "code": code, "redirect_uri": _callback_url(wb)}).json().get("access_token")
-        if not token:
-            raise ValueError("GitHub did not return an access token")
-        headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
-        profile = client.get(f"{GITHUB_API}/user", headers=headers).raise_for_status().json()
-        email = profile.get("email") or ""
-        if not email:
-            emails = client.get(f"{GITHUB_API}/user/emails", headers=headers).raise_for_status().json()
-            verified = [e for e in emails if e.get("verified")]
-            primary = [e for e in verified if e.get("primary")]
-            email = (primary or verified or [{}])[0].get("email", "")
-    return profile, email
 
 
 @router.get("/github/callback")
 def github_callback(code: str = "", state: str = "", error: str = "",
                     wb: Workbench = Depends(get_workbench), session: Session = Depends(get_session)) -> RedirectResponse:
     _require_github(wb)
+    try:
+        claims = jwt.decode(state, wb.settings.jwt_secret, algorithms=["HS256"],
+                            audience=[_STATE_AUDIENCE, github_routes.CONNECT_AUDIENCE])
+    except jwt.PyJWTError:
+        claims = {}
+    if claims.get("aud") == github_routes.CONNECT_AUDIENCE:  # connecting GitHub to import repositories
+        if error or not code:
+            back = github_routes.safe_return_path(str(claims.get("return_to", "")))
+            sep = "&" if "?" in back else "?"
+            return RedirectResponse(f"{wb.settings.frontend_url.rstrip('/')}{back}{sep}"
+                                    f"{urlencode({'github_error': 'GitHub connection was cancelled'})}", 302)
+        target = github_routes.finish_connect(wb, session, claims, code)
+        return RedirectResponse(f"{wb.settings.frontend_url.rstrip('/')}{target}", 302)
     if error or not code:
         return _frontend(wb, {"error": error or "GitHub sign-in was cancelled"})
-    try:
-        jwt.decode(state, wb.settings.jwt_secret, algorithms=["HS256"], audience=_STATE_AUDIENCE)
-    except jwt.PyJWTError:
+    if not claims:
         return _frontend(wb, {"error": "GitHub sign-in expired, please try again"})
     try:
-        profile, email = _github_profile(wb, code)
-    except (httpx.HTTPError, ValueError) as exc:
+        token, scopes = github.exchange_code(wb.settings, code, _callback_url(wb))
+        who = github.profile(token)
+    except (httpx.HTTPError, github.GitHubError, KeyError, ValueError) as exc:
         logger.warning("GitHub sign-in failed: %s", type(exc).__name__)
         return _frontend(wb, {"error": "GitHub sign-in failed"})
-    github_id = int(profile["id"])
+    github_id, email = who.id, who.email
+    profile = {"name": who.name, "login": who.login, "avatar_url": who.avatar_url}
     user = session.scalar(select(User).where(User.github_id == github_id))
     if user is None and email:
         user = _by_email(session, email)  # link GitHub to an existing account with the same verified email
@@ -182,5 +179,6 @@ def github_callback(code: str = "", state: str = "", error: str = "",
         return _frontend(wb, {"error": "this account is disabled"})
     user.github_id, user.github_login = github_id, profile.get("login")
     user.avatar_url = profile.get("avatar_url") or user.avatar_url
+    github_routes.store_connection(wb, session, user, token, scopes, who)
     out = _signed_in(wb, user)
     return _frontend(wb, {"token": out.access_token})

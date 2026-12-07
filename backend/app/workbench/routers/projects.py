@@ -1,4 +1,5 @@
-"""Projects: create (with the source ZIP and optional technical PDF), list, browse source, start runs."""
+"""Projects: create (code from an uploaded ZIP or a connected GitHub repository, plus an optional technical PDF
+and extra test files), list, browse source, start runs."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -19,9 +21,13 @@ from app.config import MB
 from app.db.models import Project, ProjectAsset, Run, User
 from app.tools.architecture_map import build_graph, language_of
 from app.tools.pdf_text import InvalidPdfError, validate_pdf
+from app.tools.zip_safe import UnsafeArchiveError
+from app.workbench import github
 from app.workbench.context import Workbench, current_user, get_session, get_workbench
 from app.workbench.launcher import ACTIVE, BUSY, discard_paused, start_run
 from app.workbench.project_files import remove_project_files, save_project_files
+from app.workbench.routers import github as github_routes
+from app.workbench.source_archive import merge_tests, read_tests
 from app.workbench.schemas import (
     AssetOut,
     DashboardStatsOut,
@@ -64,8 +70,8 @@ async def _read(upload: UploadFile, limit_mb: int, label: str) -> bytes:
     return data
 
 
-def _asset(kind: str, upload: UploadFile, data: bytes, content_type: str) -> ProjectAsset:
-    name = (upload.filename or kind).replace("\\", "/").rsplit("/", 1)[-1][:255]
+def _asset(kind: str, filename: str, data: bytes, content_type: str) -> ProjectAsset:
+    name = (filename or kind).replace("\\", "/").rsplit("/", 1)[-1][:255]
     return ProjectAsset(kind=kind, filename=name, content_type=content_type, size_bytes=len(data),
                         sha256=hashlib.sha256(data).hexdigest(), data=data)
 
@@ -110,6 +116,39 @@ def list_projects(user: User = Depends(current_user), session: Session = Depends
     return [_out(session, p) for p in projects]
 
 
+async def _from_github(session: Session, user: User, wb: Workbench, repo: str, branch: str) -> tuple[bytes, str, str]:
+    """Download ``repo`` at the commit ``branch`` points to now. Returns the ZIP, its file name and the commit."""
+    github_routes.require_enabled(wb)
+    if not github.valid_repo(repo):
+        raise HTTPException(422, "choose a repository")
+    if not branch or len(branch) > 255:
+        raise HTTPException(422, "choose a branch")
+    token = github_routes.token_of(session, user, wb)
+    try:
+        commit = await run_in_threadpool(github.resolve_commit, token, repo, branch)
+        data = await run_in_threadpool(github.download_zip, token, repo, commit, wb.settings.max_zip_mb * MB)
+    except github.GitHubError as exc:
+        github_routes.raise_for(exc, session, user)
+    if not zipfile.is_zipfile(io.BytesIO(data)):
+        raise HTTPException(502, "GitHub did not return a valid ZIP of the repository")
+    safe_branch = "".join(c if c.isalnum() or c in "-_." else "-" for c in branch)[:80]
+    return data, f"{repo.split('/', 1)[1]}-{safe_branch}.zip", commit
+
+
+async def _with_tests(wb: Workbench, code: bytes, tests_upload: UploadFile) -> tuple[bytes, ProjectAsset]:
+    """Add the extra test files to the code archive; returns it and the test archive as uploaded."""
+    if not (tests_upload.filename or "").lower().endswith(".zip"):
+        raise HTTPException(400, "the test files must be a .zip file")
+    data = await _read(tests_upload, wb.settings.max_zip_mb, "test archive")
+    limit = wb.settings.max_uncompressed_mb * MB
+    try:
+        files = read_tests(data, max_entries=wb.settings.max_zip_entries, max_total_bytes=limit)
+        merged, _ = merge_tests(code, files, max_total_bytes=limit)
+    except UnsafeArchiveError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return merged, _asset("test_archive", tests_upload.filename or "tests.zip", data, "application/zip")
+
+
 @router.post("", response_model=ProjectOut, status_code=201)
 async def create_project(
     name: str = Form(..., min_length=1, max_length=100),
@@ -117,18 +156,36 @@ async def create_project(
     description: str = Form("", max_length=4000),
     source_stack: str = Form("", max_length=300),
     target_stack: str = Form("", max_length=300),
-    source_archive: UploadFile = File(..., description="Project archive (.zip)"),
+    source_archive: UploadFile | None = File(None, description="Project archive (.zip), or give github_repo"),
+    github_repo: str = Form("", max_length=201, description="owner/name of a repository on the connected GitHub"),
+    github_branch: str = Form("", max_length=255),
     technical_document: UploadFile | None = File(None, description="Optional technical guidance (.pdf)"),
+    test_archive: UploadFile | None = File(None, description="Optional extra test files (.zip), merged into the code"),
     user: User = Depends(current_user),
     wb: Workbench = Depends(get_workbench),
     session: Session = Depends(get_session),
 ) -> ProjectOut:
-    if not (source_archive.filename or "").lower().endswith(".zip"):
-        raise HTTPException(400, "the source archive must be a .zip file")
-    zip_data = await _read(source_archive, wb.settings.max_zip_mb, "source archive")
-    if not zipfile.is_zipfile(io.BytesIO(zip_data)):
-        raise HTTPException(400, "the source archive is not a valid ZIP")
-    assets = [_asset("source_archive", source_archive, zip_data, "application/zip")]
+    uploaded = source_archive is not None and bool(source_archive.filename)
+    repo = github_repo.strip()
+    if uploaded == bool(repo):
+        raise HTTPException(400, "give either the project archive or a GitHub repository")
+    if uploaded:
+        if not (source_archive.filename or "").lower().endswith(".zip"):
+            raise HTTPException(400, "the source archive must be a .zip file")
+        zip_data = await _read(source_archive, wb.settings.max_zip_mb, "source archive")
+        if not zipfile.is_zipfile(io.BytesIO(zip_data)):
+            raise HTTPException(400, "the source archive is not a valid ZIP")
+        zip_name, source = source_archive.filename or "source.zip", {"source_kind": "upload"}
+    else:
+        branch = github_branch.strip()
+        zip_data, zip_name, commit = await _from_github(session, user, wb, repo, branch)
+        source = {"source_kind": "github", "source_repo": repo, "source_branch": branch, "source_commit": commit}
+
+    assets = []
+    if test_archive is not None and test_archive.filename:
+        zip_data, tests_asset = await _with_tests(wb, zip_data, test_archive)
+        assets.append(tests_asset)
+    assets.insert(0, _asset("source_archive", zip_name, zip_data, "application/zip"))
     if technical_document is not None and technical_document.filename:
         if not technical_document.filename.lower().endswith(".pdf"):
             raise HTTPException(400, "the technical document must be a .pdf file")
@@ -137,11 +194,11 @@ async def create_project(
             _validate_pdf(pdf_data)
         except InvalidPdfError as exc:
             raise HTTPException(400, f"the technical document is not a valid PDF: {exc}") from None
-        assets.append(_asset("technical_document", technical_document, pdf_data, "application/pdf"))
+        assets.append(_asset("technical_document", technical_document.filename, pdf_data, "application/pdf"))
 
     project = Project(owner_id=user.id, name=name.strip(), description=description.strip(),
                       migration_type=migration_type.strip(), source_stack=source_stack.strip(),
-                      target_stack=target_stack.strip(), assets=assets)
+                      target_stack=target_stack.strip(), assets=assets, **source)
     session.add(project)
     try:
         session.flush()

@@ -20,6 +20,7 @@ from app.agents.architecture import run_architecture
 from app.agents.common import filter_runbook, safe_relpath, truncate, untrusted
 from app.agents.discovery import fallback_runbook, run_discovery
 from app.agents.doc_summary import build_doc_digest
+from app.agents.manual_testing import build_manual_guide
 from app.agents.migration import MigrationContext, migrate_file
 from app.agents.planning import dependency_levels, normalize_plan, run_planning
 from app.agents.remigration import batch_by_size, remigrate_files
@@ -32,16 +33,19 @@ from app.jobs.store import atomic_write_text, utcnow
 from app.llm.base import LLMError, TokenBudgetExceeded
 from app.quality_gate import GateInput, evaluate
 from app.reporting import (
+    MANUAL_GUIDE_NAME,
     build_test_report,
     compare_tests,
+    fallback_manual_guide,
     is_generated_test,
     render_architecture_md,
     render_dependency_md,
+    render_manual_guide_md,
     render_migration_report_md,
-    suggest_fixes,
     render_test_report_md,
     render_unresolved_md,
     report_json,
+    suggest_fixes,
 )
 from app.schemas import REPAIRABLE_CATEGORIES, FailureClassification, PlanTask, Runbook, SharedContract, TestReport
 from app.security import redact
@@ -1414,6 +1418,8 @@ class Nodes:
             "unresolved_issues.md": render_unresolved_md(state, report),
             "diff.patch": diff,
         }
+        if report.missing_tools:
+            reports[MANUAL_GUIDE_NAME] = self._manual_guide(state, report)
         reports = {k: redact(v, *self.ctx.secrets) for k, v in reports.items()}
         meta = {
             "job_id": self.ctx.job_id,
@@ -1438,6 +1444,18 @@ class Nodes:
         )
         atomic_write_text(p.report_json, reports["test_report.json"])
         return report
+
+    def _manual_guide(self, state: dict, report: TestReport) -> str:
+        """How to build and test the code by hand, for when a tool it needs is missing on the server.
+        Written by the model for this project; from the runbook alone if the model cannot answer."""
+        try:
+            guide = build_manual_guide(self.ctx.llm, state, self.ctx.paths.target, report.missing_tools)
+            by_model = True
+        except Exception as exc:  # noqa: BLE001 - incl. models unavailable: the run still finishes
+            logger.warning("job %s: manual testing guide from the runbook only: %s", self.ctx.job_id, type(exc).__name__)
+            guide, by_model = fallback_manual_guide(state, report), False
+        self.ctx.event("report_and_package", f"manual testing guide written ({', '.join(report.missing_tools)} missing)")
+        return render_manual_guide_md(guide, state, report, written_by_model=by_model)
 
     def report_and_package(self, state: MigrationState) -> dict:
         """Build the output ZIP and reports from the quality-gate decision."""

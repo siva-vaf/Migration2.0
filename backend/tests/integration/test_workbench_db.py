@@ -401,3 +401,132 @@ def test_model_catalog_is_read_only_for_users(harness) -> None:
     assert client.post("/api/settings/models", headers=headers, json={**claude, "name": "Again"}).status_code == 422
     assert client.put(f"/api/settings/models/{mine.json()['id']}", headers=headers,
                       json={**claude, "name": "Fable renamed"}).status_code == 200
+
+
+# ------------------------------------------------------------------ GitHub as the code source
+GH_TOKEN = "gho_" + "T" * 36
+GH_SHA = "a" * 40
+
+
+def _zip_bytes(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    return buf.getvalue()
+
+
+def _github_api(state: dict):  # noqa: ANN202
+    """A fake github.com / api.github.com for the connection, repositories, branches and the download."""
+    import httpx
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        path, auth = request.url.path, request.headers.get("authorization", "")
+        if request.url.host == "github.com" and path == "/login/oauth/access_token":
+            return httpx.Response(200, json={"access_token": GH_TOKEN, "scope": "repo,read:user,user:email"})
+        if path.startswith("/applications/"):
+            state["revoked"] = True
+            return httpx.Response(204)
+        if state.get("revoked") or auth != f"Bearer {GH_TOKEN}":
+            return httpx.Response(401, json={"message": "Bad credentials"})
+        if path == "/user":
+            return httpx.Response(200, json={"id": 4242, "login": "octo", "name": "Octo Cat", "email": "octo@example.com",
+                                             "avatar_url": "https://avatars.example/octo"})
+        if path == "/user/repos":
+            return httpx.Response(200, json=[{"full_name": "octo/shop", "name": "shop", "owner": {"login": "octo"},
+                                              "description": "Flask shop", "private": True, "default_branch": "main",
+                                              "language": "Python", "pushed_at": "2026-12-01T10:00:00Z"}])
+        if path == "/repos/octo/shop/branches":
+            return httpx.Response(200, json=[{"name": "main"}, {"name": "feature/x"}])
+        if path == "/repos/octo/shop/commits/main":
+            return httpx.Response(200, text=GH_SHA)
+        if path == f"/repos/octo/shop/zipball/{GH_SHA}":
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(f"octo-shop-{GH_SHA[:7]}/app.py", "print('hi')\n")
+                zf.writestr(f"octo-shop-{GH_SHA[:7]}/tests/test_old.py", "def test_old():\n    assert True\n")
+            return httpx.Response(200, content=buf.getvalue())
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    return httpx.MockTransport(handle)
+
+
+def test_project_from_a_connected_github_repository_with_extra_tests(harness, monkeypatch) -> None:
+    from urllib.parse import parse_qs, urlparse
+
+    from app.workbench import github
+
+    client, settings, _ = harness
+    headers = _register(client, "octo@example.com")
+    assert client.get("/api/github/status", headers=headers).json()["enabled"] is False
+    fake: dict = {}
+    monkeypatch.setattr(github, "transport", _github_api(fake))
+    monkeypatch.setattr(settings, "github_client_id", "client-id-test")
+    monkeypatch.setattr(settings, "github_client_secret", "client-secret-test")
+    assert client.get("/api/github/status", headers=headers).json() == {
+        "enabled": True, "connected": False, "login": None, "name": None, "email": None, "avatar_url": None,
+        "can_read_private": False}
+    assert client.get("/api/github/repos", headers=headers).status_code == 409  # not connected yet
+
+    # Connect: GitHub's page, then the callback stores the token and returns to the wizard.
+    url = client.post("/api/github/connect", headers=headers, json={"return_to": "https://evil.example/"}).json()["url"]
+    query = parse_qs(urlparse(url).query)
+    assert query["scope"] == ["repo read:user user:email"] and query["client_id"] == ["client-id-test"]
+    back = client.get("/api/auth/github/callback", params={"code": "c0de", "state": query["state"][0]},
+                      follow_redirects=False)
+    assert back.status_code == 302 and back.headers["location"].endswith("/projects/new?github=connected")
+    status = client.get("/api/github/status", headers=headers).json()
+    assert status["connected"] and status["login"] == "octo" and status["can_read_private"]
+    db = Database(settings)
+    with db.engine.connect() as conn:
+        stored = conn.execute(text("SELECT token_encrypted FROM identity.github_connections")).scalar_one()
+    db.dispose()
+    assert GH_TOKEN.encode() not in bytes(stored)
+
+    repos = client.get("/api/github/repos", headers=headers).json()
+    assert [r["full_name"] for r in repos] == ["octo/shop"] and repos[0]["private"] is True
+    assert client.get("/api/github/repos/octo/shop/branches", headers=headers).json() == {"branches": ["main", "feature/x"]}
+
+    tests_zip = io.BytesIO()
+    with zipfile.ZipFile(tests_zip, "w") as zf:
+        zf.writestr("tests/test_new.py", "def test_new():\n    assert True\n")
+        zf.writestr("tests/test_old.py", "def test_old():\n    assert 1 == 1\n")
+    form = {"name": "Shop from GitHub", "migration_type": "Flask to FastAPI", "github_repo": "octo/shop",
+            "github_branch": "main"}
+    files = {"test_archive": ("tests.zip", tests_zip.getvalue(), "application/zip"),
+             "technical_document": ("guide.pdf", sample_pdf(), "application/pdf")}
+    both = client.post("/api/projects", headers=headers, data=form,
+                       files={**files, "source_archive": ("p.zip", _zip_bytes({"a.py": "x"}), "application/zip")})
+    assert both.status_code == 400
+    created = client.post("/api/projects", headers=headers, data=form, files=files)
+    assert created.status_code == 201, created.text
+    project = created.json()
+    assert (project["source_kind"], project["source_repo"], project["source_branch"], project["source_commit"]) == (
+        "github", "octo/shop", "main", GH_SHA)
+    assert {a["kind"] for a in project["assets"]} == {"source_archive", "test_archive", "technical_document"}
+    paths = {f["path"] for f in client.get(f"/api/projects/{project['id']}/source-files", headers=headers).json()}
+    root = f"octo-shop-{GH_SHA[:7]}/"  # GitHub's top folder; extraction strips it, so the tests go inside it
+    assert {f"{root}app.py", f"{root}tests/test_new.py", f"{root}tests/test_old.py"} == paths
+    old = client.get(f"/api/projects/{project['id']}/source-files/content", headers=headers,
+                     params={"path": f"{root}tests/test_old.py"}).json()
+    assert "1 == 1" in old["text"]  # the uploaded test replaced the repository's
+
+    # The token stops working at GitHub: the connection ends and the user is asked to connect again.
+    fake["revoked"] = True
+    gone = client.get("/api/github/repos", headers=headers)
+    assert gone.status_code == 409 and "connect GitHub again" in gone.json()["detail"]
+    assert client.get("/api/github/status", headers=headers).json()["connected"] is False
+    assert client.delete("/api/github/connection", headers=headers).status_code == 204
+
+    # Signing in with GitHub asks for the same access, so the repositories are listed straight away.
+    fake["revoked"] = False
+    login = client.get("/api/auth/github/login", follow_redirects=False)
+    query = parse_qs(urlparse(login.headers["location"]).query)
+    assert query["scope"] == ["repo read:user user:email"]
+    signed_in = client.get("/api/auth/github/callback", params={"code": "c0de", "state": query["state"][0]},
+                           follow_redirects=False)
+    fragment = parse_qs(urlparse(signed_in.headers["location"]).fragment)
+    github_headers = {"Authorization": f"Bearer {fragment['token'][0]}"}
+    assert client.get("/api/auth/me", headers=github_headers).json()["email"] == "octo@example.com"  # same account
+    assert client.get("/api/github/status", headers=github_headers).json()["connected"] is True
+    assert [r["full_name"] for r in client.get("/api/github/repos", headers=github_headers).json()] == ["octo/shop"]

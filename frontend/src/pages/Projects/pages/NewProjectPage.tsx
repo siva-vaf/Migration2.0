@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import Button from "../../../components/ui/Button";
 import Card from "../../../components/ui/Card";
 import { Alert, LoadingState } from "../../../components/ui/FeedbackStates";
 import { FileField, TextField } from "../../../components/ui/FormFields";
+import Icon from "../../../components/ui/Icon";
 import { MAX_REPAIR_ITERATIONS } from "../../../config/aiModelSourceOptions";
 import { useToast } from "../../../context/ToastContext";
 import { workbenchPath } from "../../../routes/routePaths";
@@ -12,37 +13,86 @@ import { useProjectsStore } from "../../../store/projectsStore";
 import { classNames } from "../../../utils/classNames";
 import { settingsApi } from "../../Settings/api/settingsApi";
 import type { ModelSlots } from "../../Settings/types/settingsTypes";
+import { githubApi } from "../api/githubApi";
 import { projectsApi } from "../api/projectsApi";
+import CodebaseSource, { type SourceKind } from "../components/CodebaseSource";
 import RunOptionsFields from "../components/RunOptionsFields";
-import type { NewProjectFields, StartRunOptions } from "../types/projectTypes";
+import type { CodebaseSource as Source, GitHubRepo, NewProjectFields, StartRunOptions } from "../types/projectTypes";
 
 const MAX_ZIP_MB = 200;
 const MAX_PDF_MB = 25;
 const EMPTY: NewProjectFields = { name: "", description: "", migration_type: "", source_stack: "", target_stack: "" };
 const EXAMPLES = ["Flask to FastAPI", "Django 3.2 to Django 5.2", "Express (JavaScript) to NestJS", "Java 8 to Java 21"];
 
-type Errors = Partial<Record<keyof NewProjectFields | "zip" | "pdf", string>>;
+type Errors = Partial<Record<keyof NewProjectFields | "source" | "pdf" | "tests", string>>;
+// What was typed survives the round trip to GitHub when the user connects their account.
+const DRAFT_KEY = "stackshift.newProjectDraft";
 
-function validate(fields: NewProjectFields, zip: File | null, pdf: File | null): Errors {
+function zipProblem(file: File): string | undefined {
+  if (!file.name.toLowerCase().endsWith(".zip")) return "Must be a .zip file";
+  if (file.size > MAX_ZIP_MB * 1024 * 1024) return `Larger than ${MAX_ZIP_MB} MB`;
+  return undefined;
+}
+
+function validate(fields: NewProjectFields, source: Source | null, kind: SourceKind, pdf: File | null,
+                  tests: File | null): Errors {
   const errors: Errors = {};
   if (!fields.name.trim()) errors.name = "Give the project a name";
   if (!fields.migration_type.trim()) errors.migration_type = "Describe the migration, e.g. Flask to FastAPI";
-  if (!zip) errors.zip = "Choose the project ZIP";
-  else if (!zip.name.toLowerCase().endsWith(".zip")) errors.zip = "Must be a .zip file";
-  else if (zip.size > MAX_ZIP_MB * 1024 * 1024) errors.zip = `Larger than ${MAX_ZIP_MB} MB`;
+  if (!source) errors.source = kind === "upload" ? "Choose the project ZIP" : "Choose a repository and branch";
+  else if (source.kind === "upload") errors.source = zipProblem(source.file);
+  if (!errors.source) delete errors.source;
   if (pdf && !pdf.name.toLowerCase().endsWith(".pdf")) errors.pdf = "Must be a .pdf file";
   else if (pdf && pdf.size > MAX_PDF_MB * 1024 * 1024) errors.pdf = `Larger than ${MAX_PDF_MB} MB`;
+  if (tests && zipProblem(tests)) errors.tests = zipProblem(tests);
   return errors;
+}
+
+function readDraft(): NewProjectFields | null {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    sessionStorage.removeItem(DRAFT_KEY);
+    return raw ? { ...EMPTY, ...(JSON.parse(raw) as Partial<NewProjectFields>) } : null;
+  } catch {
+    return null;
+  }
 }
 
 export default function NewProjectPage() {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const defaultRepairs = useEditorPreferencesStore((s) => s.defaultRepairIterations);
+  const [params, setParams] = useSearchParams();
+  // Back from GitHub (?github=connected or ?github_error=…): continue with the GitHub source.
+  const [returned] = useState(() => ({
+    connected: params.get("github") === "connected",
+    error: params.get("github_error"),
+  }));
   const [step, setStep] = useState<1 | 2>(1);
-  const [fields, setFields] = useState<NewProjectFields>(EMPTY);
+  const [fields, setFields] = useState<NewProjectFields>(() =>
+    returned.connected || returned.error ? readDraft() ?? EMPTY : EMPTY,
+  );
+  const [sourceKind, setSourceKind] = useState<SourceKind>(returned.connected || returned.error ? "github" : "upload");
+  const kindChosen = useRef(false);
+  const chooseKind = (kind: SourceKind) => {
+    kindChosen.current = true;
+    setSourceKind(kind);
+  };
+
+  // Signed in with GitHub (or connected earlier): start on the repository list.
+  useEffect(() => {
+    githubApi
+      .status()
+      .then((s) => {
+        if (s.connected && !kindChosen.current) setSourceKind("github");
+      })
+      .catch(() => undefined);
+  }, []);
   const [zip, setZip] = useState<File | null>(null);
+  const [repo, setRepo] = useState<GitHubRepo | null>(null);
+  const [branch, setBranch] = useState("");
   const [pdf, setPdf] = useState<File | null>(null);
+  const [tests, setTests] = useState<File | null>(null);
   const [errors, setErrors] = useState<Errors>({});
   const [slots, setSlots] = useState<ModelSlots | null>(null);
   const [options, setOptions] = useState<StartRunOptions>({
@@ -53,6 +103,20 @@ export default function NewProjectPage() {
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const busy = busyLabel !== null;
   const [error, setError] = useState<string | null>(null);
+
+  const toasted = useRef(false);
+  useEffect(() => {
+    if (returned.connected && !toasted.current) showToast("GitHub connected", "success");
+    toasted.current = true;
+    if (params.has("github") || params.has("github_error")) setParams({}, { replace: true });
+  }, [returned.connected, params, setParams, showToast]);
+
+  const source: Source | null =
+    sourceKind === "upload"
+      ? zip && { kind: "upload", file: zip }
+      : repo && branch
+        ? { kind: "github", repo: repo.full_name, branch }
+        : null;
 
   useEffect(() => {
     settingsApi
@@ -69,18 +133,18 @@ export default function NewProjectPage() {
 
   const next = (e: FormEvent) => {
     e.preventDefault();
-    const found = validate(fields, zip, pdf);
+    const found = validate(fields, source, sourceKind, pdf, tests);
     setErrors(found);
     if (Object.keys(found).length === 0) setStep(2);
   };
 
   const create = async (startNow: boolean) => {
-    if (!zip) return;
-    setBusyLabel("Uploading project…");
+    if (!source) return;
+    setBusyLabel(source.kind === "github" ? "Importing from GitHub…" : "Uploading project…");
     setError(null);
     let projectId: string | null = null;
     try {
-      const project = await projectsApi.create(fields, zip, pdf);
+      const project = await projectsApi.create(fields, source, pdf, tests);
       projectId = project.id;
       useProjectsStore.getState().upsert(project);
       if (!startNow) {
@@ -113,7 +177,9 @@ export default function NewProjectPage() {
       <div className="page-head">
         <div>
           <h1>New project</h1>
-          <p className="muted">Upload the code to migrate, then choose the model that runs the pipeline.</p>
+          <p className="muted">
+            Upload the code or import it from GitHub, then choose the model that runs the pipeline.
+          </p>
         </div>
       </div>
 
@@ -173,24 +239,41 @@ export default function NewProjectPage() {
               </label>
             </div>
           </Card>
-          <Card title="Files">
+          <Card title="Codebase source">
+            <p className="muted small card-intro">Upload an archive or import a repository. You can switch at any time.</p>
+            <CodebaseSource
+              kind={sourceKind}
+              onKind={chooseKind}
+              zip={zip}
+              onZip={setZip}
+              maxZipMb={MAX_ZIP_MB}
+              repo={repo}
+              onRepo={setRepo}
+              branch={branch}
+              onBranch={setBranch}
+              error={errors.source}
+              connectError={returned.error}
+              onLeave={() => sessionStorage.setItem(DRAFT_KEY, JSON.stringify(fields))}
+            />
+          </Card>
+          <Card title="Documents & tests">
+            <p className="muted small card-intro">Optional, with either source.</p>
             <div className="grid-2">
-              <FileField
-                label="Project archive (.zip)"
-                accept=".zip,application/zip"
-                required
-                file={zip}
-                onChange={setZip}
-                error={errors.zip}
-                hint={`The source code, including its tests. Up to ${MAX_ZIP_MB} MB.`}
-              />
               <FileField
                 label="Technical document (.pdf)"
                 accept=".pdf,application/pdf"
                 file={pdf}
                 onChange={setPdf}
                 error={errors.pdf}
-                hint="Optional migration guidelines the agents follow."
+                hint="Migration guidelines the agents follow."
+              />
+              <FileField
+                label="Extra test files (.zip)"
+                accept=".zip,application/zip"
+                file={tests}
+                onChange={setTests}
+                error={errors.tests}
+                hint="Added to the code at the same paths, e.g. tests/test_api.py. A file with the same path replaces the code's."
               />
             </div>
           </Card>
@@ -211,10 +294,20 @@ export default function NewProjectPage() {
               <dd>{fields.name}</dd>
               <dt>Migration</dt>
               <dd>{fields.migration_type}</dd>
-              <dt>Archive</dt>
-              <dd className="mono">{zip?.name}</dd>
+              <dt>Code</dt>
+              <dd className="mono">
+                {source?.kind === "github" ? (
+                  <>
+                    <Icon name="github" size={13} /> {source.repo} · {source.branch}
+                  </>
+                ) : (
+                  zip?.name
+                )}
+              </dd>
               <dt>Document</dt>
               <dd className="mono">{pdf?.name ?? "none"}</dd>
+              <dt>Extra tests</dt>
+              <dd className="mono">{tests?.name ?? "none"}</dd>
             </dl>
           </Card>
           <div className="form-actions spread">

@@ -125,7 +125,6 @@ class ModelOut(BaseModel):
     base_url: str | None
     api_version: str | None
     api_key_hint: str  # "••••abcd", or "" when no key is stored
-    uses_server_key: bool = Field(description="No key stored; the server's preset key for this URL is used.")
     role: Literal["primary", "fallback"] | None
     verified_at: datetime | None
     updated_at: datetime
@@ -143,17 +142,10 @@ class CatalogModelOut(_Out):
     is_active: bool
 
 
-class SelfHostedPreset(BaseModel):
-    base_url: str
-    model: str
-    has_key: bool
-
-
 class ModelVaultOut(BaseModel):
     models: list[ModelOut]
     primary_id: uuid.UUID | None
     fallback_id: uuid.UUID | None
-    self_hosted_preset: SelfHostedPreset | None
 
 
 class ModelRolesIn(BaseModel):
@@ -205,6 +197,10 @@ class ProjectOut(_Out):
     migration_type: str
     source_stack: str
     target_stack: str
+    source_kind: str = "upload"
+    source_repo: str | None = None
+    source_branch: str | None = None
+    source_commit: str | None = None
     created_at: datetime
     updated_at: datetime
     assets: list[AssetOut] = []

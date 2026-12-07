@@ -10,7 +10,7 @@ import type { Run, RunReport } from "../../Projects/types/projectTypes";
 import { buildReportHtml, printHtml, safeFileName, saveFile } from "../reportExport";
 import { isRunActive } from "../workbenchPresentation";
 import FixSuggestions from "./FixSuggestions";
-import MissingToolsNotice from "./MissingToolsNotice";
+import MissingToolsNotice, { MANUAL_GUIDE } from "./MissingToolsNotice";
 import ReportDocument, { DOC_ORDER, docLabel } from "./ReportDocument";
 
 const MIME: Record<string, string> = {
@@ -42,7 +42,15 @@ export default function ResultsPanel({ run, projectName, runLabel }: { run: Run;
       .then((r) => {
         setReport(r);
         const failed = r.test_report.overall_status !== "PASSED" && r.documents.includes("unresolved_issues.md");
-        setDocName(failed ? "unresolved_issues.md" : r.documents.includes("migration_report.md") ? "migration_report.md" : (r.documents[0] ?? null));
+        setDocName(
+          r.documents.includes(MANUAL_GUIDE)
+            ? MANUAL_GUIDE
+            : failed
+              ? "unresolved_issues.md"
+              : r.documents.includes("migration_report.md")
+                ? "migration_report.md"
+                : (r.documents[0] ?? null),
+        );
       })
       .catch((e: Error) => setError(e.message));
   }, [run.id, active]);
@@ -95,7 +103,13 @@ export default function ResultsPanel({ run, projectName, runLabel }: { run: Run;
 
   return (
     <div className="results">
-      <MissingToolsNotice tools={report.test_report.missing_tools} onDownload={downloadProject} />
+      <MissingToolsNotice
+        tools={report.test_report.missing_tools}
+        runId={run.id}
+        projectName={projectName}
+        hasGuide={report.documents.includes(MANUAL_GUIDE)}
+        onDownload={downloadProject}
+      />
 
       <Card
         title="Result"

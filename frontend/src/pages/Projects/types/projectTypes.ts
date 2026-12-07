@@ -3,7 +3,7 @@ import type { JobStatus, OverallStatus, TestOutcome, TestReport } from "../../Mi
 import type { ModelSlot } from "../../Settings/types/settingsTypes";
 
 export interface ProjectAsset {
-  kind: "source_archive" | "technical_document";
+  kind: "source_archive" | "technical_document" | "test_archive";
   filename: string;
   size_bytes: number;
   sha256: string;
@@ -50,6 +50,11 @@ export interface Project {
   migration_type: string;
   source_stack: string;
   target_stack: string;
+  /** Where the code came from: an uploaded ZIP or a GitHub repository (branch and the commit taken). */
+  source_kind: "upload" | "github";
+  source_repo: string | null;
+  source_branch: string | null;
+  source_commit: string | null;
   created_at: string;
   updated_at: string;
   assets: ProjectAsset[];
@@ -162,3 +167,30 @@ export interface ArchitectureGraph {
   /** Migrated code only: original code files that no longer exist. */
   removed?: string[];
 }
+
+/** The signed-in user's GitHub connection (backend app/workbench/routers/github.py). */
+export interface GitHubStatus {
+  /** GitHub OAuth is configured on the server. */
+  enabled: boolean;
+  connected: boolean;
+  login: string | null;
+  name: string | null;
+  email: string | null;
+  avatar_url: string | null;
+  can_read_private: boolean;
+}
+
+export interface GitHubRepo {
+  full_name: string;
+  name: string;
+  owner: string;
+  description: string;
+  private: boolean;
+  default_branch: string;
+  language: string | null;
+  pushed_at: string | null;
+  archived: boolean;
+}
+
+/** The code of a new project: an uploaded ZIP, or a branch of a repository on the connected GitHub. */
+export type CodebaseSource = { kind: "upload"; file: File } | { kind: "github"; repo: string; branch: string };

@@ -1,12 +1,14 @@
 import { backendHttpClient } from "../../../lib/backendHttpClient";
 import type {
   ArchitectureGraph,
+  CodebaseSource,
   DashboardStats,
   FileContent,
   FileChange,
   FileDiff,
   NewProjectFields,
   Project,
+  ProjectAsset,
   Run,
   RunEvent,
   RunReport,
@@ -24,18 +26,23 @@ export const projectsApi = {
   stats: () => backendHttpClient.get<DashboardStats>(`${P}/stats`),
   list: () => backendHttpClient.get<Project[]>(P),
   get: (id: string) => backendHttpClient.get<Project>(`${P}/${id}`),
-  create: (fields: NewProjectFields, sourceArchive: File, technicalDocument: File | null) => {
+  create: (fields: NewProjectFields, source: CodebaseSource, technicalDocument: File | null, tests: File | null) => {
     const form = new FormData();
     Object.entries(fields).forEach(([k, v]) => form.append(k, v.trim()));
-    form.append("source_archive", sourceArchive);
+    if (source.kind === "upload") form.append("source_archive", source.file);
+    else {
+      form.append("github_repo", source.repo);
+      form.append("github_branch", source.branch);
+    }
     if (technicalDocument) form.append("technical_document", technicalDocument);
+    if (tests) form.append("test_archive", tests);
     return backendHttpClient.postForm<Project>(P, form);
   },
   update: (id: string, patch: Partial<NewProjectFields>) => backendHttpClient.patch<Project>(`${P}/${id}`, patch),
   remove: (id: string) => backendHttpClient.delete(`${P}/${id}`),
   sourceFiles: (id: string) => backendHttpClient.get<SourceFile[]>(`${P}/${id}/source-files`),
   sourceFile: (id: string, path: string) => backendHttpClient.get<FileContent>(`${P}/${id}/source-files/content${q(path)}`),
-  downloadAsset: (id: string, kind: "source_archive" | "technical_document", name: string) =>
+  downloadAsset: (id: string, kind: ProjectAsset["kind"], name: string) =>
     backendHttpClient.download(`${P}/${id}/assets/${kind}`, name),
   architecture: (id: string) => backendHttpClient.get<ArchitectureGraph>(`${P}/${id}/architecture`),
   runs: (id: string) => backendHttpClient.get<RunSummary[]>(`${P}/${id}/runs`),

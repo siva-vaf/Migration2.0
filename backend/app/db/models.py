@@ -85,6 +85,23 @@ class User(Base):
     updated_at: Mapped[datetime] = _updated()
 
 
+class GitHubConnection(Base):
+    """A user's GitHub account connected for importing repositories. The OAuth token is Fernet-encrypted."""
+
+    __tablename__ = "github_connections"
+    __table_args__ = ({"schema": "identity"},)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity.users.id", ondelete="CASCADE"), primary_key=True)
+    github_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    login: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
+    avatar_url: Mapped[str | None] = mapped_column(String(500))
+    scopes: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    token_encrypted: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    connected_at: Mapped[datetime] = _created()
+
+
 # ============================================================== settings
 class ModelCatalogEntry(Base):
     """Master list of the providers' models users may choose from. Read-only for users: new models
@@ -179,6 +196,7 @@ class Project(Base):
     __table_args__ = (
         UniqueConstraint("owner_id", "name"),
         Index("ix_projects_owner_updated", "owner_id", "updated_at"),
+        CheckConstraint("source_kind IN ('upload', 'github')", name="source_kind"),
         {"schema": "workspace"},
     )
 
@@ -189,6 +207,11 @@ class Project(Base):
     migration_type: Mapped[str] = mapped_column(String(300), nullable=False)
     source_stack: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     target_stack: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    # Where the code came from: an uploaded ZIP, or a GitHub repository at a branch (and the commit taken).
+    source_kind: Mapped[str] = mapped_column(String(20), nullable=False, default="upload", server_default="upload")
+    source_repo: Mapped[str | None] = mapped_column(String(200))
+    source_branch: Mapped[str | None] = mapped_column(String(255))
+    source_commit: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -199,12 +222,13 @@ class Project(Base):
 
 
 class ProjectAsset(Base):
-    """Uploaded inputs, stored in the database (bytea)."""
+    """Uploaded inputs, stored in the database (bytea). ``test_archive`` is the optional extra test files,
+    kept as uploaded; they are also merged into ``source_archive``, which is what runs use."""
 
     __tablename__ = "project_assets"
     __table_args__ = (
         UniqueConstraint("project_id", "kind"),
-        CheckConstraint("kind IN ('source_archive', 'technical_document')", name="kind"),
+        CheckConstraint("kind IN ('source_archive', 'technical_document', 'test_archive')", name="kind"),
         {"schema": "workspace"},
     )
 

@@ -10,7 +10,10 @@ from app.schemas import (
     CommandRecord,
     FixSuggestion,
     IterationRecord,
+    ManualStep,
+    ManualTestGuide,
     PerTestEntry,
+    Prerequisite,
     RejectedCommand,
     RepairIterationRecord,
     TargetSection,
@@ -321,6 +324,77 @@ def render_unresolved_md(state: dict, report: TestReport) -> str:
     if state.get("error"):
         lines += ["## Pipeline error", f"```\n{state['error']}\n```", ""]
     lines += ["## Limitations", _md_list(report.limitations), ""]
+    return "\n".join(lines)
+
+
+MANUAL_GUIDE_NAME = "manual_testing_guide.md"
+
+
+def fallback_manual_guide(state: dict, report: TestReport) -> ManualTestGuide:
+    """The guide from the runbook alone, when the model could not write it."""
+    runbook = (state.get("plan") or {}).get("target_runbook") or {}
+
+    def steps(key: str, title: str) -> list[ManualStep]:
+        return [ManualStep(title=title, commands=list(runbook.get(key) or []))] if runbook.get(key) else []
+
+    return ManualTestGuide(
+        overview=(f"This project was migrated ({state.get('migration_type', '')}) but could not be built or tested on "
+                  "the server. Run the steps below on a machine that has the tools installed."),
+        prerequisites=[Prerequisite(tool=t) for t in report.missing_tools],
+        setup=[ManualStep(title="Unpack the download", explanation="Unzip the migrated project and open a terminal in "
+                          "its root folder."), *steps("setup", "Install dependencies")],
+        build=steps("build", "Build"),
+        automated_tests=steps("test", "Run the tests"),
+    )
+
+
+def _steps_md(steps: list[ManualStep], start: int = 1) -> list[str]:
+    lines: list[str] = []
+    for n, step in enumerate(steps, start):
+        lines.append(f"{n}. **{step.title}**")
+        if step.explanation:
+            lines += ["", f"   {step.explanation}"]
+        if step.commands:
+            lines += ["", "   ```sh", *(f"   {c}" for c in step.commands), "   ```"]
+        lines.append("")
+    return lines
+
+
+def render_manual_guide_md(guide: ManualTestGuide, state: dict, report: TestReport, *, written_by_model: bool) -> str:
+    """The manual testing guide as Markdown, ready to download."""
+    title = f"# Manual testing guide: {state.get('migration_type', '') or 'migrated project'}"
+    lines = [title, "", f"**{missing_tools_text(report.missing_tools)}**", "",
+             f"Target stack: {report.target_stack or state.get('target_stack', '')}  ", f"Run: `{report.job_id}`", ""]
+    if guide.overview:
+        lines += [guide.overview, ""]
+    if guide.prerequisites:
+        lines += ["## 1. Prerequisites", "", "| Tool | Version | How to install |", "|---|---|---|"]
+        lines += [f"| {_cell(p.tool)} | {_cell(p.version or 'any recent')} | {_cell(p.install)} |" for p in guide.prerequisites]
+        lines.append("")
+    sections = [("Set up", guide.setup), ("Build", guide.build), ("Run the tests", guide.automated_tests),
+                ("Run the application", guide.run_application)]
+    number = 2
+    for heading, steps in sections:
+        if steps:
+            lines += [f"## {number}. {heading}", "", *_steps_md(steps)]
+            number += 1
+    if guide.checks:
+        lines += [f"## {number}. Check the behaviour by hand", "", "| # | What | How | Expected |", "|---|---|---|---|"]
+        lines += [f"| {i} | {_cell(c.what)} | {_cell(c.how)} | {_cell(c.expected)} |" for i, c in enumerate(guide.checks, 1)]
+        lines += ["", "Tick each check off. Anything that differs from *Expected* is a migration defect to report or fix.", ""]
+        number += 1
+    if guide.troubleshooting:
+        lines += [f"## {number}. Troubleshooting", ""]
+        lines += [f"- **{t.problem}**: {t.fix}" for t in guide.troubleshooting]
+        lines.append("")
+    if report.per_test:
+        lines += ["## Tests this run expected", "", "These tests exist in the project; on your machine they should pass:", ""]
+        lines += [f"- `{p.name}`" for p in report.per_test[:200]]
+        lines.append("")
+    lines += ["---", "",
+              "_Written for this project by StackShift AI from its files, build manifests and runbook. Check commands "
+              "before running them._" if written_by_model else
+              "_Built from the project's runbook; the model could not write a detailed guide for this run._", ""]
     return "\n".join(lines)
 
 

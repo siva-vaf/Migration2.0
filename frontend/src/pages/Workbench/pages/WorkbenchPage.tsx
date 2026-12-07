@@ -253,6 +253,19 @@ export default function WorkbenchPage() {
                 <span className="stack-chip stack-chip-target">{project.target_stack || "target"}</span>
               </>
             )}
+            {project.source_kind === "github" && project.source_repo && (
+              <a
+                className="source-repo small"
+                href={`https://github.com/${project.source_repo}/tree/${project.source_commit ?? project.source_branch}`}
+                target="_blank"
+                rel="noreferrer"
+                title={`Imported from GitHub at commit ${project.source_commit ?? ""}`}
+              >
+                <Icon name="github" size={13} /> {project.source_repo}
+                <Icon name="gitBranch" size={12} /> {project.source_branch}
+                {project.source_commit && <span className="mono muted">{project.source_commit.slice(0, 7)}</span>}
+              </a>
+            )}
           </div>
         </div>
         <div className="page-actions">
@@ -363,7 +376,7 @@ export default function WorkbenchPage() {
 
       {tab === "pipeline" &&
         (run ? (
-          <PipelinePanel run={run} events={events} onRunChange={setRun} />
+          <PipelinePanel run={run} events={events} projectName={project.name} onRunChange={setRun} />
         ) : runs.length ? (
           <LoadingState />
         ) : (

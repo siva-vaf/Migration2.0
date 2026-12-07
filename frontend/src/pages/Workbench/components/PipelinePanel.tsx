@@ -9,30 +9,38 @@ import type { Run, RunEvent } from "../../Projects/types/projectTypes";
 import { summarizeError } from "../errorSummary";
 import { isRunActive } from "../workbenchPresentation";
 import AgentTeam from "./AgentTeam";
-import MissingToolsNotice from "./MissingToolsNotice";
+import MissingToolsNotice, { MANUAL_GUIDE } from "./MissingToolsNotice";
 import PausedNotice from "./PausedNotice";
 
 export default function PipelinePanel({
   run,
   events,
+  projectName,
   onRunChange,
 }: {
   run: Run;
   events: RunEvent[];
+  projectName: string;
   onRunChange: (run: Run) => void;
 }) {
   const active = isRunActive(run);
   const { showToast } = useToast();
   const [missingTools, setMissingTools] = useState<string[]>([]);
+  const [hasGuide, setHasGuide] = useState(false);
 
   // A finished run's report says which tools were missing on the server.
   useEffect(() => {
     setMissingTools([]);
+    setHasGuide(false);
     if (active) return;
     let cancelled = false;
     runsApi
       .report(run.id)
-      .then((r) => !cancelled && setMissingTools(r.test_report.missing_tools ?? []))
+      .then((r) => {
+        if (cancelled) return;
+        setMissingTools(r.test_report.missing_tools ?? []);
+        setHasGuide(r.documents.includes(MANUAL_GUIDE));
+      })
       .catch(() => undefined); // no report yet (e.g. the run stopped early): nothing to show
     return () => {
       cancelled = true;
@@ -43,6 +51,9 @@ export default function PipelinePanel({
     <div className="pipeline">
       <MissingToolsNotice
         tools={missingTools}
+        runId={run.id}
+        projectName={projectName}
+        hasGuide={hasGuide}
         onDownload={() => runsApi.download(run.id).catch((e: Error) => showToast(e.message, "error"))}
       />
 

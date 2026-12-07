@@ -25,7 +25,6 @@ from app.workbench.schemas import (
     ModelTestOut,
     ModelVaultOut,
     PreferencesIO,
-    SelfHostedPreset,
 )
 from app.workbench.security import mask_key
 
@@ -37,17 +36,14 @@ def _out(cfg: ModelConfiguration, wb: Workbench, primary_id: uuid.UUID | None, f
     return ModelOut(id=cfg.id, name=cfg.name, location=cfg.location, provider=cfg.provider, model=cfg.model,
                     base_url=cfg.base_url, api_version=cfg.api_version,
                     api_key_hint=f"••••{cfg.api_key_last4}" if cfg.api_key_encrypted is not None else "",
-                    uses_server_key=model_vault.uses_server_key(cfg, wb.settings), role=role,
+                    role=role,
                     verified_at=cfg.verified_at, updated_at=cfg.updated_at)
 
 
 def _vault(session: Session, user: User, wb: Workbench) -> ModelVaultOut:
     roles = model_vault.roles(session, user)
-    s = wb.settings
-    preset = SelfHostedPreset(base_url=s.vllm_base_url, model=s.vllm_model, has_key=bool(s.vllm_api_key)) \
-        if s.vllm_base_url else None
     return ModelVaultOut(models=[_out(c, wb, roles.primary_id, roles.fallback_id) for c in model_vault.entries(session, user)],
-                         primary_id=roles.primary_id, fallback_id=roles.fallback_id, self_hosted_preset=preset)
+                         primary_id=roles.primary_id, fallback_id=roles.fallback_id)
 
 
 def _entry(session: Session, user: User, model_id: uuid.UUID) -> ModelConfiguration:

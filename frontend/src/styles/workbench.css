@@ -1591,6 +1591,11 @@ input[type="range"] {
 .missing-tools-title {
   font-size: 1.05em;
 }
+.missing-tools-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 
 /* Architecture tab: files in import order, coloured by layer */
 .arch {

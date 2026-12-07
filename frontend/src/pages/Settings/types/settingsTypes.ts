@@ -16,8 +16,6 @@ export interface ModelEntry {
   api_version: string | null;
   /** "••••abcd", or "" when no key is stored. The key itself never comes back from the server. */
   api_key_hint: string;
-  /** No key stored: the server's own key for this URL (VLLM_API_KEY) is used. */
-  uses_server_key: boolean;
   role: ModelRole | null;
   verified_at: string | null;
   updated_at: string;
@@ -34,18 +32,10 @@ export interface CatalogModel {
   is_active: boolean;
 }
 
-export interface SelfHostedPreset {
-  base_url: string;
-  model: string;
-  has_key: boolean;
-}
-
 export interface ModelVault {
   models: ModelEntry[];
   primary_id: string | null;
   fallback_id: string | null;
-  /** The server's own model server (VLLM_BASE_URL / VLLM_MODEL in backend/.env), if set. */
-  self_hosted_preset: SelfHostedPreset | null;
 }
 
 /** Body of POST/PUT /api/settings/models. Omit api_key to keep the stored key. */

@@ -78,6 +78,42 @@ class ArchitectureResult(BaseModel):
     risks: list[Risk] = Field(default_factory=list)
 
 
+class Prerequisite(BaseModel):
+    tool: str = Field(description="What to install, e.g. 'Java (JDK)'.")
+    version: str = Field(default="", description="The version the migrated project needs, e.g. '21'.")
+    install: str = Field(default="", description="How to get it, e.g. an official download page or package-manager command.")
+
+
+class ManualStep(BaseModel):
+    title: str
+    commands: list[str] = Field(default_factory=list, description="Shell commands, run from the project root.")
+    explanation: str = Field(default="", description="What the step does and what the user should see.")
+
+
+class ManualCheck(BaseModel):
+    what: str = Field(description="The behaviour to verify, e.g. 'Create an order'.")
+    how: str = Field(description="Exactly how: a request with method, path and body, a page to open, a command.")
+    expected: str = Field(description="What a correct migration shows.")
+
+
+class Troubleshooting(BaseModel):
+    problem: str
+    fix: str
+
+
+class ManualTestGuide(BaseModel):
+    """Instructions to build, test and check the migrated project on the user's own machine."""
+
+    overview: str = Field(description="Two or three sentences: what the project is and why it is tested by hand.")
+    prerequisites: list[Prerequisite] = Field(default_factory=list)
+    setup: list[ManualStep] = Field(default_factory=list, description="Unpack, configure (.env, database), install dependencies.")
+    build: list[ManualStep] = Field(default_factory=list)
+    automated_tests: list[ManualStep] = Field(default_factory=list, description="Running the project's test suite.")
+    run_application: list[ManualStep] = Field(default_factory=list, description="Starting the app, if it is runnable.")
+    checks: list[ManualCheck] = Field(default_factory=list, description="Behaviour to verify by hand after migration.")
+    troubleshooting: list[Troubleshooting] = Field(default_factory=list)
+
+
 class PlanTask(BaseModel):
     id: str
     action: TaskAction
