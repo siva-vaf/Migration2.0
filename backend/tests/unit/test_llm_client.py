@@ -59,6 +59,16 @@ def test_gemini_daily_quota_429_fails_fast_but_short_429_retries(monkeypatch: py
         client.validate_credentials()
     assert len(calls) == 1  # no pointless retries
 
+    # The key check keeps the reset time, so the pause screen can count down to it; the reason
+    # loses "It resets in about …", which would go stale while the run waits.
+    from app.llm.base import LLMUnavailable, model_status
+    with pytest.raises(LLMUnavailable) as info:
+        client.validate_credentials()
+    assert info.value.retry_after_s == 74262.0
+    status = model_status("primary", "gemini-x", info.value)
+    assert status["available_at"] is not None
+    assert "resets in" not in status["reason"] and status["reason"].startswith("Gemini quota reached")
+
     short = {"error": {"code": 429, "message": "slow down", "status": "RESOURCE_EXHAUSTED",
                        "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "2s"}]}}
     calls.clear()

@@ -52,11 +52,16 @@ class LLMUnavailable(LLMError):
         self.raised_at = time.time()
 
 
+# "It resets in about 1 h 6 min." is only true when it was written; the pause screen counts down itself.
+_RELATIVE_WAIT_RE = re.compile(r"\s*It resets in about [^.]*\.")
+
+
 def model_status(role: str, model: str, exc: BaseException) -> dict:
     """What the pause screen shows for one model: why it stopped and when it is back (if known)."""
     retry = getattr(exc, "retry_after_s", None)
     at = getattr(exc, "raised_at", time.time()) + retry if retry else None
-    return {"role": role, "model": model, "reason": str(exc)[:500],
+    reason = _RELATIVE_WAIT_RE.sub("", str(exc)) if at else str(exc)
+    return {"role": role, "model": model, "reason": reason[:500],
             "available_at": datetime.fromtimestamp(at, timezone.utc).isoformat() if at else None}
 
 

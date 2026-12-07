@@ -203,8 +203,8 @@ class GeminiClient(LLMClient):
         )
         try:
             response = self._call("Reply with the single word: ok", config, max_retries=1)
-        except LLMCredentialsError:
-            raise
+        except (LLMCredentialsError, LLMUnavailable):
+            raise  # LLMUnavailable keeps the reset time the API gave (shown on the pause screen)
         except LLMError as exc:
             raise LLMCredentialsError(str(exc)) from None
         usage = getattr(response, "usage_metadata", None)
