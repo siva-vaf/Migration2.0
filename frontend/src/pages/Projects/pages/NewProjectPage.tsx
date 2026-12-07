@@ -22,7 +22,6 @@ import type { CodebaseSource as Source, GitHubRepo, NewProjectFields, StartRunOp
 const MAX_ZIP_MB = 200;
 const MAX_PDF_MB = 25;
 const EMPTY: NewProjectFields = { name: "", description: "", migration_type: "", source_stack: "", target_stack: "" };
-const EXAMPLES = ["Flask to FastAPI", "Django 3.2 to Django 5.2", "Express (JavaScript) to NestJS", "Java 8 to Java 21"];
 
 type Errors = Partial<Record<keyof NewProjectFields | "source" | "pdf", string>>;
 // What was typed survives the round trip to GitHub when the user connects their account.
@@ -200,18 +199,12 @@ export default function NewProjectPage() {
                 label="Migration"
                 required
                 maxLength={300}
-                list="migration-examples"
                 placeholder="e.g. Flask to FastAPI"
                 value={fields.migration_type}
                 onChange={set("migration_type")}
                 error={errors.migration_type}
                 hint="What should the code be migrated from and to?"
               />
-              <datalist id="migration-examples">
-                {EXAMPLES.map((x) => (
-                  <option key={x} value={x} />
-                ))}
-              </datalist>
               <div className="grid-2">
                 <TextField
                   label="Source stack"
