@@ -38,7 +38,6 @@ def _test_settings(tmp: Path) -> Settings:
         _env_file=None, db_user=env.db_user, db_password=env.db_password, db_host=env.db_host, db_port=env.db_port,
         db_name=f"{env.db_name}_test", jwt_secret="t" * 48, secrets_key=Fernet.generate_key().decode(),
         data_dir=tmp / "data", venv_system_site_packages=True, command_timeout_s=300, max_concurrent_jobs=2,
-        admin_api_token=ADMIN_TOKEN,
     )
 
 
@@ -75,8 +74,16 @@ def harness(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[TestClie
         yield client, settings, tmp
 
 
-ADMIN_TOKEN = "admin-test-token-" + "x" * 24
-ADMIN = {"X-Admin-Token": ADMIN_TOKEN}
+def _catalog_sql(settings: Settings, statement: str, **params) -> None:  # noqa: ANN003
+    """Models are added to the catalog directly in the database (there is no API for it)."""
+    db = Database(settings)
+    with db.engine.begin() as conn:
+        conn.execute(text(statement), params)
+    db.dispose()
+
+
+ADD_TO_CATALOG = ("INSERT INTO settings.model_catalog (id, provider, model, label) "
+                  "VALUES (gen_random_uuid(), :provider, :model, :label)")
 
 
 # Simulated provider outage: after ``after`` successful migration answers, every model reports its
@@ -153,14 +160,13 @@ def test_models_are_stored_encrypted(harness) -> None:
     assert out["model"] == "gemini-2.5-flash" and out["api_key_hint"].endswith(TEST_API_KEY[-4:])
     assert client.post(f"/api/settings/models/{out['id']}/test", headers=headers).json()["ok"] is True
 
-    # Only models from the catalog can be chosen; the admin API adds them.
+    # Only models from the catalog can be chosen; they are added in the database.
     own = {"name": "Qwen local", "location": "self_hosted", "provider": "openai_compatible",
            "model": "Qwen2.5-32B-Instruct-AWQ", "base_url": "http://192.168.0.100:8001/v1"}
     unlisted = client.post("/api/settings/models", headers=headers, json=own)
     assert unlisted.status_code == 422 and "not in the model list" in unlisted.json()["detail"]
-    added = client.post("/api/admin/model-catalog", headers=ADMIN, json={
-        "provider": "openai_compatible", "model": "Qwen2.5-32B-Instruct-AWQ", "label": "Qwen 2.5 32B (AWQ)"})
-    assert added.status_code == 201, added.text
+    _catalog_sql(settings, ADD_TO_CATALOG, provider="openai_compatible", model="Qwen2.5-32B-Instruct-AWQ",
+                 label="Qwen 2.5 32B (AWQ)")
     own.pop("base_url")
     assert client.post("/api/settings/models", headers=headers, json=own).status_code == 422  # URL required
     assert client.post("/api/settings/models", headers=headers,
@@ -373,31 +379,25 @@ def test_run_pauses_when_every_model_is_out_and_resumes_where_it_stopped(harness
         OUTAGE.update(after=None, count=0, validate=False)
 
 
-def test_model_catalog_is_managed_by_the_admin_api_only(harness) -> None:
-    client, _, _ = harness
+def test_model_catalog_is_read_only_for_users(harness) -> None:
+    client, settings, _ = harness
     headers = _register(client, "catalog@example.com")
     listed = client.get("/api/settings/model-catalog", headers=headers).json()
     assert {"claude-opus-5-5", "gpt-4.1", "gemini-2.5-pro"} <= {m["model"] for m in listed}
+    # No API changes the catalog.
+    assert client.post("/api/settings/model-catalog", headers=headers, json={}).status_code == 405
+    assert client.post("/api/admin/model-catalog", headers=headers, json={}).status_code == 404
 
-    # No token, a wrong token, or a user's login token: refused.
-    body = {"provider": "anthropic", "model": "claude-fable-5-2", "label": "Claude Fable 5.2"}
-    assert client.post("/api/admin/model-catalog", json=body).status_code == 401
-    assert client.post("/api/admin/model-catalog", headers={"X-Admin-Token": "wrong"}, json=body).status_code == 401
-    assert client.post("/api/admin/model-catalog", headers=headers, json=body).status_code == 401
-
-    entry = client.post("/api/admin/model-catalog", headers=ADMIN, json=body).json()
-    assert client.post("/api/admin/model-catalog", headers=ADMIN, json=body).status_code == 409
     claude = {"name": "Fable", "provider": "anthropic", "model": "claude-fable-5-2", "api_key": "sk-ant-test-0000111122"}
+    assert client.post("/api/settings/models", headers=headers, json=claude).status_code == 422  # not listed yet
+    _catalog_sql(settings, ADD_TO_CATALOG, provider="anthropic", model="claude-fable-5-2", label="Claude Fable 5.2")
     mine = client.post("/api/settings/models", headers=headers, json=claude)
     assert mine.status_code == 201, mine.text
 
-    # Retired: hidden from users and cannot be added again, but the existing entry still saves.
-    retired = client.patch(f"/api/admin/model-catalog/{entry['id']}", headers=ADMIN, json={"is_active": False}).json()
-    assert retired["is_active"] is False
+    # Hidden from the list: cannot be added again, but the existing entry still saves.
+    _catalog_sql(settings, "UPDATE settings.model_catalog SET is_active = false WHERE model = :model",
+                 model="claude-fable-5-2")
     assert "claude-fable-5-2" not in {m["model"] for m in client.get("/api/settings/model-catalog", headers=headers).json()}
     assert client.post("/api/settings/models", headers=headers, json={**claude, "name": "Again"}).status_code == 422
     assert client.put(f"/api/settings/models/{mine.json()['id']}", headers=headers,
                       json={**claude, "name": "Fable renamed"}).status_code == 200
-    assert any(m["model"] == "claude-fable-5-2" and not m["is_active"]
-               for m in client.get("/api/admin/model-catalog", headers=ADMIN).json())
-    assert client.delete(f"/api/admin/model-catalog/{entry['id']}", headers=ADMIN).status_code == 204

@@ -4,8 +4,8 @@ Revision ID: 0004
 Revises: 0003
 Create Date: 2026-12-07 12:00:00
 
-Users can no longer type any model id: they pick from settings.model_catalog, which only the admin
-API changes. Seeded with the models the app suggested so far, plus every (provider, model) already in
+Users can no longer type any model id: they pick from settings.model_catalog, which has no API for
+changes: new models are inserted into the table directly. Seeded with the models the app suggested so far, plus every (provider, model) already in
 a user's model list, so existing entries stay valid.
 """
 

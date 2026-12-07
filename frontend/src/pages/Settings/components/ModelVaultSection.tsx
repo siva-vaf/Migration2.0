@@ -28,7 +28,7 @@ export default function ModelVaultSection({ vault, onChange }: { vault: ModelVau
   const [tests, setTests] = useState<Record<string, ModelTestResult>>({});
   const [catalog, setCatalog] = useState<CatalogModel[]>([]);
 
-  // The models users may choose from (managed by the admin API, read-only here).
+  // The models users may choose from (the model catalog table, read-only here).
   useEffect(() => {
     settingsApi
       .catalog()

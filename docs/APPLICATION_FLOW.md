@@ -122,16 +122,20 @@ In every case the migrated code is kept and can be downloaded. Failed or Partial
 | Cloud | Azure OpenAI | endpoint, deployment name, API key, API version (default 2024-10-21) |
 | Your own server | OpenAI-compatible (vLLM, Ollama, LM Studio …) | server URL, model name; API key optional |
 
-**Model catalog (master list).** Users cannot type a model id: the Model field lists the active entries of `settings.model_catalog` for the chosen provider (`GET /api/settings/model-catalog`). Only the admin API changes the catalog; it needs the header `X-Admin-Token` equal to `ADMIN_API_TOKEN` in `backend/.env` (empty = admin API off):
+**Model catalog (master list).** Users cannot type a model id: the Model field lists the active entries of `settings.model_catalog` for the chosen provider (`GET /api/settings/model-catalog`, read-only). There is no API to change the catalog: new models are added directly in the table, for example
 
-| Call | Does |
-| --- | --- |
-| `GET /api/admin/model-catalog` | every entry, retired ones included |
-| `POST /api/admin/model-catalog` | add `{provider, model, label, description, sort_order, is_active}` |
-| `PATCH /api/admin/model-catalog/{id}` | change label, description, order, or retire with `{"is_active": false}` |
-| `DELETE /api/admin/model-catalog/{id}` | remove for good |
+```sql
+-- provider: gemini | openai | anthropic | azure_openai | openai_compatible
+INSERT INTO settings.model_catalog (id, provider, model, label, description, sort_order)
+VALUES (gen_random_uuid(), 'openai', 'gpt-4.1', 'GPT-4.1', 'General purpose', 10);
 
-Retired or deleted entries disappear from the list, but models users already added keep working (they store the model id). `VLLM_MODEL` is added to the catalog at startup. For Azure the catalog lists deployment names.
+-- hide a model from the list (models users already added keep working)
+UPDATE settings.model_catalog SET is_active = false WHERE provider = 'openai' AND model = 'gpt-4o';
+```
+
+`model` is the id sent to the provider (Azure: the deployment name; own server: the name the server serves). The list is read on every page load, so no restart is needed.
+
+Deleted or inactive entries disappear from the list, but models users already added keep working (they store the model id). `VLLM_MODEL` is added to the catalog at startup. For Azure the catalog lists deployment names.
 
 The server's own model server is set in `backend/.env` with `VLLM_BASE_URL`, `VLLM_API_KEY` and `VLLM_MODEL`. The add dialog pre-fills these for "Your own server", and an entry on that URL without its own key uses `VLLM_API_KEY`. Tables: `settings.model_configurations` (one row per entry) and `settings.model_roles` (primary_id, fallback_id per user).
 

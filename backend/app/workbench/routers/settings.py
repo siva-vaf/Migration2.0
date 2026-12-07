@@ -96,7 +96,7 @@ async def _check(spec: ModelSpec, wb: Workbench) -> ModelTestOut:
 
 @router.get("/model-catalog", response_model=list[CatalogModelOut])
 def model_catalog(user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[CatalogModelOut]:
-    """The models users can choose from (read-only; managed with the admin API)."""
+    """The models users can choose from (read-only; rows are added directly in settings.model_catalog)."""
     return [CatalogModelOut.model_validate(m) for m in model_vault.catalog(session)]
 
 

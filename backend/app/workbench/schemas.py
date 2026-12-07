@@ -143,26 +143,6 @@ class CatalogModelOut(_Out):
     is_active: bool
 
 
-class CatalogModelIn(BaseModel):
-    """Admin API: add a model to the catalog."""
-
-    provider: Provider
-    model: str = Field(pattern=MODEL_NAME, description="Model id sent to the provider (Azure: deployment name).")
-    label: str = Field(min_length=1, max_length=120)
-    description: str = Field(default="", max_length=300)
-    sort_order: int = Field(default=100, ge=0, le=100_000)
-    is_active: bool = True
-
-
-class CatalogModelPatch(BaseModel):
-    """Admin API: change a catalog entry. The provider and model id cannot change (add a new entry)."""
-
-    label: str | None = Field(default=None, min_length=1, max_length=120)
-    description: str | None = Field(default=None, max_length=300)
-    sort_order: int | None = Field(default=None, ge=0, le=100_000)
-    is_active: bool | None = None
-
-
 class SelfHostedPreset(BaseModel):
     base_url: str
     model: str

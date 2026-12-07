@@ -87,7 +87,8 @@ class User(Base):
 
 # ============================================================== settings
 class ModelCatalogEntry(Base):
-    """Master list of the providers' models users may choose from (managed by the admin API only).
+    """Master list of the providers' models users may choose from. Read-only for users: new models
+    are added directly in this table (see docs/APPLICATION_FLOW.md).
 
     ``model`` is the id sent to the provider (Azure: the deployment name; own server: the name the
     server serves). Inactive entries are hidden from the list but existing user entries keep working.

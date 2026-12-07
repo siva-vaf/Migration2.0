@@ -23,7 +23,7 @@ export interface ModelEntry {
   updated_at: string;
 }
 
-/** One model of the catalog (master list, managed by the admin API) that users choose from. */
+/** One model of the catalog (master list in the database) that users choose from. */
 export interface CatalogModel {
   id: string;
   provider: ProviderId;

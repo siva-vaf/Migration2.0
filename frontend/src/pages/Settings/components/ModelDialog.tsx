@@ -30,7 +30,7 @@ function sameUrl(a: string, b: string) {
 /**
  * Add a model to the vault, or edit one: where it runs (cloud provider or the user's own
  * OpenAI-compatible server), provider, model, URL / API version where needed, key and a name.
- * Models come from the catalog (master list in the database, managed by the admin API): users pick
+ * Models come from the catalog (master list in the database, read-only for users): users pick
  * one and cannot type their own. "Test connection" checks the fields before they are saved.
  */
 export default function ModelDialog({

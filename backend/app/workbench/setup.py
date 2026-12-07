@@ -14,7 +14,7 @@ from app.graph.state import ExecutorFactory
 from app.jobs.runner import JobRunner
 from app.workbench.context import LLMFactory, Workbench
 from app.workbench.launcher import ACTIVE, after_run
-from app.workbench.routers import admin, auth, projects, runs
+from app.workbench.routers import auth, projects, runs
 from app.workbench.routers import settings as settings_router
 from app.workbench.security import KeyVault, TokenService
 from app.workbench.store import DbMirroredJobStore
@@ -33,7 +33,7 @@ def build_workbench(settings: Settings, runner: JobRunner, make_llm: LLMFactory,
 
 
 def include_routers(app: FastAPI) -> None:
-    for module in (auth, settings_router, projects, runs, admin):
+    for module in (auth, settings_router, projects, runs):
         app.include_router(module.router)
 
 

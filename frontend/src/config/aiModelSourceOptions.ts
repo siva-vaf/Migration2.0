@@ -1,6 +1,6 @@
 // Providers for Settings → AI Models. Mirrors backend/app/llm/spec.py PROVIDERS.
 // The models themselves come from the model catalog in the database (GET /api/settings/model-catalog),
-// which only the admin API changes: users pick from it and cannot type their own model ids.
+// which users cannot change: they pick from it and cannot type their own model ids.
 import type { ModelLocation, ProviderId } from "../pages/Settings/types/settingsTypes";
 
 export const MAX_REPAIR_ITERATIONS = 6; // backend MIG_MAX_REPAIR_ITERATIONS_CAP default
