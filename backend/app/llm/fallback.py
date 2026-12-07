@@ -25,7 +25,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.llm.base import (PAUSING_ERRORS, LLMClient, LLMCredentialsError, LLMError, LLMUnavailable, RawResponse,
-                           model_status)
+                           model_status, splittable)
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +104,8 @@ class FallbackLLMClient(LLMClient):
             try:
                 return self.primary._generate(system=system, prompt=prompt, schema=schema, meta=meta)
             except LLMError as exc:
+                if splittable(exc, meta):
+                    raise  # request too long, not a model problem: the caller splits it, no switch
                 self.primary_error = exc
                 if not self.fallback_available:
                     raise
@@ -111,6 +113,8 @@ class FallbackLLMClient(LLMClient):
         try:
             return self.fallback._generate(system=system, prompt=prompt, schema=schema, meta=meta)
         except LLMError as exc:
+            if splittable(exc, meta):
+                raise
             self.fallback_error = exc
             both_out = isinstance(exc, PAUSING_ERRORS) and isinstance(self.primary_error, PAUSING_ERRORS)
             kind = LLMUnavailable if both_out else LLMError

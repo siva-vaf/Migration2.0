@@ -94,7 +94,9 @@ class Settings(BaseSettings):
     doc_summary_threshold_chars: int = 24_000
     doc_summary_max_chunks: int = 12
     doc_excerpt_chunks: int = 3
-    max_file_chars_per_call: int = 60_000
+    # Source characters per migration call. Larger parts take the model minutes to rewrite in one answer
+    # and run into Gemini's deadline (504); a part that still does not finish is split further.
+    max_file_chars_per_call: int = 30_000
     max_log_chars_for_llm: int = 12_000
 
     # Repair strategy

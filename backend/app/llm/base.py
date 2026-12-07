@@ -52,6 +52,29 @@ class LLMUnavailable(LLMError):
         self.raised_at = time.time()
 
 
+class LLMTimeout(LLMUnavailable):
+    """The model did not finish this request in time (Gemini 504 / DEADLINE_EXCEEDED, a client timeout).
+
+    Usually the request is too long (a large file to rewrite in one answer). A caller that can split its
+    request marks the call ``meta={"splittable": True}``: then this error reaches the caller (no switch
+    to the fallback, no pause) and the caller sends smaller parts instead. Otherwise it is handled like
+    any :class:`LLMUnavailable`.
+    """
+
+
+class LLMOutputTruncated(LLMError):
+    """The answer hit the model's output limit and was cut off: the request asked for too much at once.
+
+    Like :class:`LLMTimeout` a splittable caller gets it and sends smaller parts; asking again for the
+    same answer would be cut off again.
+    """
+
+
+def splittable(exc: BaseException, meta: dict[str, Any] | None) -> bool:
+    """True if ``exc`` means "request too long" and the caller said it can retry with smaller parts."""
+    return isinstance(exc, (LLMTimeout, LLMOutputTruncated)) and bool((meta or {}).get("splittable"))
+
+
 # "It resets in about 1 h 6 min." is only true when it was written; the pause screen counts down itself.
 _RELATIVE_WAIT_RE = re.compile(r"\s*It resets in about [^.]*\.")
 
@@ -193,6 +216,8 @@ class LLMClient(ABC):
                     raw = self._generate(system=system, prompt=current_prompt, schema=schema,
                                          meta={**call_meta, "attempt": attempt})
                 except LLMError as exc:
+                    if splittable(exc, call_meta):
+                        raise  # the caller sends smaller parts; the model itself is fine
                     self.unavailable_reason = str(exc)[:500]
                     if self.pause_when_unavailable and isinstance(exc, PAUSING_ERRORS):
                         raise ModelsUnavailable(self.unavailable_models(exc)) from None

@@ -14,7 +14,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.llm.base import LLMClient, LLMCredentialsError, LLMError, LLMUnavailable, RawResponse
+from app.llm.base import (LLMClient, LLMCredentialsError, LLMError, LLMOutputTruncated, LLMTimeout, LLMUnavailable,
+                          RawResponse)
 from app.security import redact
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,9 @@ def describe_api_error(exc: BaseException, model: str) -> str:
         return f"The API key was rejected for {model} (permission denied). Check it in Settings → AI Models."
     if code == 404:
         return f"Model \"{model}\" was not found or is not available for this API key."
+    if code == 504:
+        return (f"Gemini did not finish in time (error 504) for {model}: the request was too long "
+                "or the model is busy.")
     if isinstance(code, int) and code >= 500:
         return f"Gemini is temporarily unavailable (error {code}). Try again later."
     if isinstance(code, int):
@@ -138,8 +142,13 @@ class GeminiClient(LLMClient):
         logger.warning("gemini call failed for %s: %s", self.model, self._safe(exc)[:4000])
         return redact(describe_api_error(exc, self.model), self._api_key)
 
-    def _call(self, contents: str, config: Any, max_retries: int | None = None) -> Any:
-        """Call ``generate_content`` with exponential backoff on transient errors."""
+    def _call(self, contents: str, config: Any, max_retries: int | None = None, timeout_retries: int = 1) -> Any:
+        """Call ``generate_content`` with exponential backoff on transient errors.
+
+        A timeout (504 DEADLINE_EXCEEDED, or no answer within the request timeout) is retried at most
+        ``timeout_retries`` times: sending the same long request again mostly times out again, and each
+        try can take minutes. It is raised as :class:`LLMTimeout`, so a caller can send smaller parts.
+        """
         max_retries = self.max_retries if max_retries is None else max_retries
         attempt = 0
         while True:
@@ -147,6 +156,12 @@ class GeminiClient(LLMClient):
                 return self._client.models.generate_content(model=self.model, contents=contents, config=config)
             except self._errors.APIError as exc:
                 code = getattr(exc, "code", None)
+                if code == 504 or "DEADLINE_EXCEEDED" in str(getattr(exc, "status", "") or ""):
+                    if attempt < min(timeout_retries, max_retries):
+                        logger.warning("gemini 504 (deadline exceeded), retry %d", attempt + 1)
+                        attempt += 1
+                        continue
+                    raise LLMTimeout(self._readable(exc)) from None
                 if code == 429 and server_retry_delay_s(exc) > MAX_USEFUL_RETRY_DELAY_S:
                     # e.g. a daily quota: retrying now only burns time (and possibly more quota)
                     raise LLMUnavailable(self._readable(exc), server_retry_delay_s(exc)) from None
@@ -168,6 +183,11 @@ class GeminiClient(LLMClient):
                     continue
                 raise LLMUnavailable(self._readable(exc)) from None
             except Exception as exc:  # noqa: BLE001 - SDK/httpx errors; never leak the key
+                if "timeout" in type(exc).__name__.lower():  # httpx.ReadTimeout ...: no answer in time
+                    if attempt < min(timeout_retries, max_retries):
+                        attempt += 1
+                        continue
+                    raise LLMTimeout(self._readable(exc)) from None
                 network = type(exc).__module__.startswith("httpx")
                 if network and attempt < max_retries:
                     time.sleep(self.backoff_base_s * (2**attempt))
@@ -182,7 +202,8 @@ class GeminiClient(LLMClient):
             response_schema=schema,
             temperature=self.temperature,
         )
-        response = self._call(prompt, config)
+        # A caller that can split its request wants the timeout at once, not after another long try.
+        response = self._call(prompt, config, timeout_retries=0 if meta.get("splittable") else 1)
         usage = getattr(response, "usage_metadata", None)
         prompt_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
         total = int(getattr(usage, "total_token_count", 0) or 0)
@@ -191,6 +212,10 @@ class GeminiClient(LLMClient):
             text = response.text or ""
         except Exception:  # noqa: BLE001 - blocked/empty candidates
             text = ""
+        candidates = getattr(response, "candidates", None) or []
+        finish = getattr(candidates[0], "finish_reason", None) if candidates else None
+        if "MAX_TOKENS" in str(getattr(finish, "name", finish) or ""):
+            raise LLMOutputTruncated(f"{self.model} reached its output limit; the answer was cut off.")
         return RawResponse(text=text, prompt_tokens=prompt_tokens, completion_tokens=completion)
 
     def validate_credentials(self) -> None:

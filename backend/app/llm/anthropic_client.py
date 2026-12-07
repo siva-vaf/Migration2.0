@@ -15,7 +15,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.llm.base import LLMClient, LLMCredentialsError, LLMError, LLMUnavailable, RawResponse
+from app.llm.base import (LLMClient, LLMCredentialsError, LLMError, LLMOutputTruncated, LLMTimeout, LLMUnavailable,
+                          RawResponse)
 from app.llm.spec import ModelSpec
 from app.security import redact
 
@@ -64,7 +65,7 @@ class AnthropicClient(LLMClient):
             return LLMUnavailable(f"Anthropic rate limit reached for {self.model}. Try again in a minute, or use "
                                   "another model.", self._retry_after(exc))
         if isinstance(exc, sdk.APITimeoutError):
-            return LLMUnavailable(f"Anthropic did not answer in time for {self.model}. Try again.")
+            return LLMTimeout(f"Anthropic did not answer in time for {self.model}. Try again.")
         if isinstance(exc, sdk.APIConnectionError):
             return LLMUnavailable("Could not reach the Anthropic API. Check the server's internet connection.")
         if isinstance(exc, sdk.APIStatusError):
@@ -83,6 +84,9 @@ class AnthropicClient(LLMClient):
             return None
 
     def _check_stop(self, response: Any) -> None:
+        if response.stop_reason == "max_tokens":
+            raise LLMOutputTruncated(f"{self.model} reached its output limit ({self.max_output_tokens} tokens); "
+                                     "the answer was cut off.")
         if response.stop_reason == "refusal":
             details = getattr(response, "stop_details", None)
             category = getattr(details, "category", None) if details else None

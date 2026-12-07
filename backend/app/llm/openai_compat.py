@@ -18,7 +18,8 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel
 
-from app.llm.base import LLMClient, LLMCredentialsError, LLMError, LLMUnavailable, RawResponse
+from app.llm.base import (LLMClient, LLMCredentialsError, LLMError, LLMOutputTruncated, LLMTimeout, LLMUnavailable,
+                          RawResponse)
 from app.llm.gemini import MAX_USEFUL_RETRY_DELAY_S, RETRYABLE_CODES, _wait_text
 from app.llm.spec import AZURE_DEFAULT_API_VERSION, OPENAI_URL, PROVIDERS, ModelSpec
 from app.security import redact
@@ -145,6 +146,8 @@ class OpenAICompatibleClient(LLMClient):
         if code == 429:
             return LLMUnavailable(f"{self.label} rate limit or quota reached for {self.model}. Try again later, "
                                   "or use another model.", self._retry_after(resp))
+        if code == 504:
+            return LLMTimeout(f"{self.label} at {self._host} did not finish in time (error 504) for {self.model}.")
         if code >= 500:
             return LLMUnavailable(f"{self.label} at {self._host} is unavailable (error {code}). Try again later.")
         return LLMError(f"{self.label} rejected the request for {self.model} (error {code}): {detail}")
@@ -157,15 +160,15 @@ class OpenAICompatibleClient(LLMClient):
             return 0.0
 
     # ------------------------------------------------------------------ calls
-    def _post(self, body: dict, *, timeout: float, max_retries: int) -> dict:
+    def _post(self, body: dict, *, timeout: float, max_retries: int, timeout_retries: int = 1) -> dict:
         for attempt in range(max_retries + 1):
             try:
                 resp = self._http.post(self._url(), json=body, headers=self._headers(), timeout=timeout)
             except httpx.TimeoutException:
-                if attempt < max_retries:
+                if attempt < min(max_retries, timeout_retries):  # the same long request mostly times out again
                     time.sleep(self.backoff_base_s * (2**attempt))
                     continue
-                raise LLMUnavailable(f"{self.label} at {self._host} did not answer within {_wait_text(timeout)}.") from None
+                raise LLMTimeout(f"{self.label} at {self._host} did not answer within {_wait_text(timeout)}.") from None
             except httpx.HTTPError as exc:
                 if attempt < max_retries:
                     time.sleep(self.backoff_base_s * (2**attempt))
@@ -179,18 +182,20 @@ class OpenAICompatibleClient(LLMClient):
                 except ValueError:
                     raise LLMError(f"{self.label} at {self._host} did not return JSON.") from None
             wait = self._retry_after(resp)
-            if resp.status_code in RETRYABLE_CODES and attempt < max_retries and wait <= MAX_USEFUL_RETRY_DELAY_S:
+            limit = min(max_retries, timeout_retries) if resp.status_code == 504 else max_retries
+            if resp.status_code in RETRYABLE_CODES and attempt < limit and wait <= MAX_USEFUL_RETRY_DELAY_S:
                 time.sleep(max(wait, self.backoff_base_s * (2**attempt) + random.uniform(0, self.backoff_base_s)))
                 continue
             raise self._status_error(resp)
         raise LLMError(f"{self.label} call failed")  # pragma: no cover
 
     def _complete(self, system: str, prompt: str, schema: type[BaseModel] | None, *, timeout: float,
-                  max_retries: int) -> dict:
+                  max_retries: int, timeout_retries: int = 1) -> dict:
         """One call; steps down the response format if the server does not support it."""
         while True:
             try:
-                return self._post(self._body(system, prompt, schema, self._format), timeout=timeout, max_retries=max_retries)
+                return self._post(self._body(system, prompt, schema, self._format), timeout=timeout,
+                                  max_retries=max_retries, timeout_retries=timeout_retries)
             except LLMError as exc:
                 text = str(exc).lower()
                 unsupported = "error 400" in text or "error 422" in text
@@ -205,12 +210,15 @@ class OpenAICompatibleClient(LLMClient):
         schema_text = json.dumps(schema.model_json_schema(), separators=(",", ":"))
         full_system = (f"{system}\n\n" if system else "") + (
             "Respond with ONLY one JSON object (no Markdown, no prose) that matches this JSON Schema:\n" + schema_text)
-        data = self._complete(full_system, prompt, schema, timeout=self.request_timeout_s, max_retries=self.max_retries)
+        data = self._complete(full_system, prompt, schema, timeout=self.request_timeout_s, max_retries=self.max_retries,
+                              timeout_retries=0 if meta.get("splittable") else 1)
         try:
             choice = data["choices"][0]
             text = choice["message"].get("content") or ""
         except (KeyError, IndexError, TypeError, AttributeError):
             raise LLMError(f"{self.label} returned an unexpected response.") from None
+        if choice.get("finish_reason") == "length":
+            raise LLMOutputTruncated(f"{self.label} model {self.model} reached its output limit; the answer was cut off.")
         if not text:
             raise LLMError(f"{self.label} returned an empty answer (finish reason: {choice.get('finish_reason')}).")
         usage = data.get("usage") or {}

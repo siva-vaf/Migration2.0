@@ -38,10 +38,12 @@ def remigrate_files(
     reason: str,
     batch: int = 1,
     batches: int = 1,
+    splittable: bool = False,
 ) -> RepairResult:
     """Re-migrate ``files`` (``{target_path, source_path, source, current}``) consistently.
 
-    Returns full-content patches for the target paths.
+    Returns full-content patches for the target paths. ``splittable``: the caller sends smaller batches
+    if the model does not finish this one (timeout, answer cut off).
     """
     blocks = []
     for item in files:
@@ -64,4 +66,5 @@ def remigrate_files(
         files="\n\n".join(blocks),
     )
     return llm.generate_json(agent="remigration", system=system_prompt(), prompt=prompt, schema=RepairResult,
-                             meta={"files": [item["target_path"] for item in files], "batch": batch})
+                             meta={"files": [item["target_path"] for item in files], "batch": batch,
+                                   "splittable": splittable})

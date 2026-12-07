@@ -30,7 +30,7 @@ from app.agents.test_generation import generate_tests
 from app.graph.iterations import detect_circle, group_failures, restore_snapshot, save_snapshot, score_of
 from app.graph.state import JobContext, MigrationState
 from app.jobs.store import atomic_write_text, utcnow
-from app.llm.base import LLMError, TokenBudgetExceeded
+from app.llm.base import LLMError, TokenBudgetExceeded, splittable
 from app.quality_gate import GateInput, evaluate
 from app.reporting import (
     MANUAL_GUIDE_NAME,
@@ -670,6 +670,7 @@ class Nodes:
                 dependency_outlines=deps,
                 doc_excerpts=excerpts,
                 max_chars=s.max_file_chars_per_call,
+                on_split=lambda message: self.ctx.event("migration", message, "warning"),
             )
         except TokenBudgetExceeded:
             raise
@@ -1253,18 +1254,29 @@ class Nodes:
         limitations = list(state.get("limitations") or [])
         batches = batch_by_size(items, self.settings.repair_whole_project_tokens * 4)
         arch = state.get("architecture_result") or {}
-        for index, batch in enumerate(batches, start=1):
+        index = 0
+        while batches:
+            batch = batches.pop(0)
+            index += 1
             try:
                 result = remigrate_files(
                     self.ctx.llm, migration_type=state["migration_type"], source_stack=state.get("source_stack", ""),
                     target_stack=state.get("target_stack", ""), contract=self._contract(state),
                     blueprint=arch.get("target_blueprint") or {}, files=batch, groups=run.get("groups") or [],
-                    reason=reason, batch=index, batches=len(batches),
+                    reason=reason, batch=index, batches=index + len(batches), splittable=len(batch) > 1,
                 )
             except TokenBudgetExceeded:
                 limitations.append("Token budget exhausted during re-migration.")
                 break
             except LLMError as exc:
+                if len(batch) > 1 and splittable(exc, {"splittable": True}):
+                    # Too much for one answer: the same files in two smaller batches.
+                    half = len(batch) // 2
+                    batches[0:0] = [batch[:half], batch[half:]]
+                    index -= 1
+                    self.ctx.event("remigrate", f"batch of {len(batch)} files was too long for the model; "
+                                                "sending it in 2 smaller batches", "warning")
+                    continue
                 record["notes"].append(f"re-migration batch {index} failed: {redact(str(exc), *self.ctx.secrets)[:300]}")
                 continue
             self._apply_patches(result.patches, record, target_files, generated, test_mods, f"remigration#{iteration}",
