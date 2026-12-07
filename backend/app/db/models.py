@@ -222,8 +222,8 @@ class Project(Base):
 
 
 class ProjectAsset(Base):
-    """Uploaded inputs, stored in the database (bytea). ``test_archive`` is the optional extra test files,
-    kept as uploaded; they are also merged into ``source_archive``, which is what runs use."""
+    """Uploaded inputs, stored in the database (bytea). ``test_archive`` is allowed by the constraint
+    (revision 0005) but no longer created."""
 
     __tablename__ = "project_assets"
     __table_args__ = (

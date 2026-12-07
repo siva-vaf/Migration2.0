@@ -24,7 +24,7 @@ const MAX_PDF_MB = 25;
 const EMPTY: NewProjectFields = { name: "", description: "", migration_type: "", source_stack: "", target_stack: "" };
 const EXAMPLES = ["Flask to FastAPI", "Django 3.2 to Django 5.2", "Express (JavaScript) to NestJS", "Java 8 to Java 21"];
 
-type Errors = Partial<Record<keyof NewProjectFields | "source" | "pdf" | "tests", string>>;
+type Errors = Partial<Record<keyof NewProjectFields | "source" | "pdf", string>>;
 // What was typed survives the round trip to GitHub when the user connects their account.
 const DRAFT_KEY = "stackshift.newProjectDraft";
 
@@ -34,8 +34,7 @@ function zipProblem(file: File): string | undefined {
   return undefined;
 }
 
-function validate(fields: NewProjectFields, source: Source | null, kind: SourceKind, pdf: File | null,
-                  tests: File | null): Errors {
+function validate(fields: NewProjectFields, source: Source | null, kind: SourceKind, pdf: File | null): Errors {
   const errors: Errors = {};
   if (!fields.name.trim()) errors.name = "Give the project a name";
   if (!fields.migration_type.trim()) errors.migration_type = "Describe the migration, e.g. Flask to FastAPI";
@@ -44,7 +43,6 @@ function validate(fields: NewProjectFields, source: Source | null, kind: SourceK
   if (!errors.source) delete errors.source;
   if (pdf && !pdf.name.toLowerCase().endsWith(".pdf")) errors.pdf = "Must be a .pdf file";
   else if (pdf && pdf.size > MAX_PDF_MB * 1024 * 1024) errors.pdf = `Larger than ${MAX_PDF_MB} MB`;
-  if (tests && zipProblem(tests)) errors.tests = zipProblem(tests);
   return errors;
 }
 
@@ -92,7 +90,6 @@ export default function NewProjectPage() {
   const [repo, setRepo] = useState<GitHubRepo | null>(null);
   const [branch, setBranch] = useState("");
   const [pdf, setPdf] = useState<File | null>(null);
-  const [tests, setTests] = useState<File | null>(null);
   const [errors, setErrors] = useState<Errors>({});
   const [slots, setSlots] = useState<ModelSlots | null>(null);
   const [options, setOptions] = useState<StartRunOptions>({
@@ -111,8 +108,6 @@ export default function NewProjectPage() {
     if (params.has("github") || params.has("github_error")) setParams({}, { replace: true });
   }, [returned.connected, params, setParams, showToast]);
 
-  // Extra tests go with a repository; an uploaded ZIP already contains its tests.
-  const extraTests = sourceKind === "github" ? tests : null;
   const source: Source | null =
     sourceKind === "upload"
       ? zip && { kind: "upload", file: zip }
@@ -135,7 +130,7 @@ export default function NewProjectPage() {
 
   const next = (e: FormEvent) => {
     e.preventDefault();
-    const found = validate(fields, source, sourceKind, pdf, extraTests);
+    const found = validate(fields, source, sourceKind, pdf);
     setErrors(found);
     if (Object.keys(found).length === 0) setStep(2);
   };
@@ -146,7 +141,7 @@ export default function NewProjectPage() {
     setError(null);
     let projectId: string | null = null;
     try {
-      const project = await projectsApi.create(fields, source, pdf, extraTests);
+      const project = await projectsApi.create(fields, source, pdf);
       projectId = project.id;
       useProjectsStore.getState().upsert(project);
       if (!startNow) {
@@ -265,16 +260,6 @@ export default function NewProjectPage() {
                   hint="Optional migration guidelines the agents follow."
                 />
               }
-              testsField={
-                <FileField
-                  label="Extra test files (.zip)"
-                  accept=".zip,application/zip"
-                  file={tests}
-                  onChange={setTests}
-                  error={errors.tests}
-                  hint="Optional tests added to the repository's code at the same paths, e.g. tests/test_api.py."
-                />
-              }
             />
           </Card>
           <div className="form-actions">
@@ -306,12 +291,6 @@ export default function NewProjectPage() {
               </dd>
               <dt>Document</dt>
               <dd className="mono">{pdf?.name ?? "none"}</dd>
-              {source?.kind === "github" && (
-                <>
-                  <dt>Extra tests</dt>
-                  <dd className="mono">{extraTests?.name ?? "none"}</dd>
-                </>
-              )}
             </dl>
           </Card>
           <div className="form-actions spread">

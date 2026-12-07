@@ -13,7 +13,7 @@ How StackShift AI takes an uploaded codebase, migrates it with an AI agent pipel
 ```mermaid
 flowchart LR
     A[Sign in / Register] --> B[Settings → AI Models<br/>add models, pick primary + fallback]
-    B --> C[New project<br/>name, migration, stacks,<br/>ZIP or GitHub repo,<br/>optional PDF + tests]
+    B --> C[New project<br/>name, migration, stacks,<br/>ZIP or GitHub repo + branch,<br/>optional PDF]
     C --> D[Start run<br/>model check]
     D --> E[Agent pipeline<br/>runs in the background]
     E --> F[Workbench<br/>Pipeline · Diff · Studio · Results]
@@ -24,15 +24,13 @@ flowchart LR
 |---|---|---|
 | 1. Sign in | Login / Register page | Email + password, or GitHub when it is configured on the server. New accounts are sent to Settings → AI Models. |
 | 2. Configure models | Settings → AI Models | **Add model**: where it runs (cloud provider or your own server), provider, model id (Azure: deployment name), server URL / endpoint and API version where needed, API key, and a name. "Test connection" checks the fields before saving. Then choose any entry as the **Primary model** and another as the **Fallback model** (optional). The first model added becomes the primary; deleting the primary makes the fallback the primary. Keys are encrypted (Fernet) and never sent back to the browser — only a `••••abcd` hint. |
-| 3. Create a project | Projects → + New project | Name, migration description (e.g. "Flask to FastAPI"), optional source/target stacks. **Codebase source:** upload the project **ZIP** (≤ 200 MB) or **connect GitHub** and pick a repository and branch. The technical **PDF** (≤ 25 MB) the agents follow stays optional with either; with a repository, a ZIP of **extra test files** can be added too (an uploaded ZIP already contains its tests). |
+| 3. Create a project | Projects → + New project | Name, migration description (e.g. "Flask to FastAPI"), optional source/target stacks. **Codebase source:** upload the project **ZIP** (≤ 200 MB) or **connect GitHub** and pick a repository and branch. Either way, an optional technical **PDF** (≤ 25 MB) the agents follow. |
 | 4. Start a run | New project step 2, or "Run again" in the workbench | Choose the model slot, "Fall back automatically" and repair rounds (0–6, default 3). |
 | 5. Watch the run | Workbench → Pipeline | Each agent step with its status and duration, live. |
 | 6. Review | Workbench → Results, Diff, Studio | Verdict, test results, how-to-fix suggestions, side-by-side diff of every file, original and migrated code. |
 | 7. Take the result | Download | Migrated project ZIP plus reports (HTML report and PDF via print). |
 
 **Importing from GitHub.** "Connect GitHub repository" sends the user through GitHub's OAuth page (scope `repo`, needed to read private repositories; the app never writes to them) and back to the wizard. The token is stored Fernet-encrypted in `identity.github_connections` and is used only by the backend. The wizard lists the account's repositories (search by name, owner or description) and their branches. When the project is created, the backend takes the branch's latest commit, downloads it as a ZIP and stores it like an upload; the project records the repository, branch and commit (shown in the project header). Disconnect removes the token and revokes it at GitHub; a token revoked on GitHub ends the connection the next time it is used. GitHub uses the same OAuth app as GitHub sign-in (`MIG_GITHUB_CLIENT_ID` / `MIG_GITHUB_CLIENT_SECRET`). Signing in with GitHub asks for the same access and stores the connection, so those users see their repositories straight away and the wizard opens on the GitHub source; accounts that signed in with GitHub before this existed connect once.
-
-**Extra test files.** The optional test ZIP is merged into the code: each file keeps its path relative to the project root (`tests/test_api.py` lands at `<project>/tests/test_api.py`), and a file with the same path as one in the code replaces it. The test ZIP is also kept as uploaded (`test_archive` asset).
 
 **Where uploads are stored.** The ZIP and PDF are saved in the database (`workspace.project_assets`), and a readable copy is written to `backend/data/projects/<project id>/` under the original file names. Both stay until the user deletes the project; then the rows and the folder are removed. At every server start the folder is checked against the database: missing copies are restored and folders of deleted projects are removed. During a run, a temporary working copy is also written to `backend/data/jobs/<run id>/`, which is deleted when the run's results are saved (set `MIG_KEEP_JOB_FILES=true` to keep it).
 

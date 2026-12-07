@@ -23,8 +23,7 @@ logger = logging.getLogger(__name__)
 
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
-_DEFAULT_NAME = {"source_archive": "source.zip", "technical_document": "technical_document.pdf",
-                 "test_archive": "tests.zip"}
+_DEFAULT_NAME = {"source_archive": "source.zip", "technical_document": "technical_document.pdf"}
 
 
 def safe_file_name(name: str, kind: str) -> str:

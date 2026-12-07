@@ -28,13 +28,11 @@ interface Props {
   onLeave: () => void;
   /** The technical document field, shown next to the ZIP as before, or under the repository. */
   pdfField: ReactNode;
-  /** The extra test files field: only with a repository (an uploaded ZIP already contains its tests). */
-  testsField: ReactNode;
 }
 
 /**
- * Step 1's files: upload a ZIP (with the optional PDF next to it, as always), or connect GitHub (OAuth)
- * and pick a repository and branch, with the optional PDF and extra test files below it.
+ * Step 1's files: upload a ZIP with the optional technical PDF next to it, or connect GitHub (OAuth) and
+ * pick a repository and branch, with the optional technical PDF below it.
  */
 export default function CodebaseSource(props: Props) {
   const { kind, onKind } = props;
@@ -84,7 +82,6 @@ export default function CodebaseSource(props: Props) {
           <GitHubPicker {...props} />
           <div className="grid-2">
             {props.pdfField}
-            {props.testsField}
           </div>
         </>
       )}

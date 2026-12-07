@@ -26,7 +26,7 @@ export const projectsApi = {
   stats: () => backendHttpClient.get<DashboardStats>(`${P}/stats`),
   list: () => backendHttpClient.get<Project[]>(P),
   get: (id: string) => backendHttpClient.get<Project>(`${P}/${id}`),
-  create: (fields: NewProjectFields, source: CodebaseSource, technicalDocument: File | null, tests: File | null) => {
+  create: (fields: NewProjectFields, source: CodebaseSource, technicalDocument: File | null) => {
     const form = new FormData();
     Object.entries(fields).forEach(([k, v]) => form.append(k, v.trim()));
     if (source.kind === "upload") form.append("source_archive", source.file);
@@ -35,7 +35,6 @@ export const projectsApi = {
       form.append("github_branch", source.branch);
     }
     if (technicalDocument) form.append("technical_document", technicalDocument);
-    if (tests) form.append("test_archive", tests);
     return backendHttpClient.postForm<Project>(P, form);
   },
   update: (id: string, patch: Partial<NewProjectFields>) => backendHttpClient.patch<Project>(`${P}/${id}`, patch),

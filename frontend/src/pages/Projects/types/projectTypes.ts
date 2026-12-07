@@ -3,7 +3,7 @@ import type { JobStatus, OverallStatus, TestOutcome, TestReport } from "../../Mi
 import type { ModelSlot } from "../../Settings/types/settingsTypes";
 
 export interface ProjectAsset {
-  kind: "source_archive" | "technical_document" | "test_archive";
+  kind: "source_archive" | "technical_document";
   filename: string;
   size_bytes: number;
   sha256: string;

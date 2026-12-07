@@ -1,5 +1,5 @@
-"""Projects: create (code from an uploaded ZIP or a connected GitHub repository, plus an optional technical PDF
-and extra test files), list, browse source, start runs."""
+"""Projects: create (code from an uploaded ZIP or a connected GitHub repository, plus an optional technical PDF),
+list, browse source, start runs."""
 
 from __future__ import annotations
 
@@ -21,13 +21,11 @@ from app.config import MB
 from app.db.models import Project, ProjectAsset, Run, User
 from app.tools.architecture_map import build_graph, language_of
 from app.tools.pdf_text import InvalidPdfError, validate_pdf
-from app.tools.zip_safe import UnsafeArchiveError
 from app.workbench import github
 from app.workbench.context import Workbench, current_user, get_session, get_workbench
 from app.workbench.launcher import ACTIVE, BUSY, discard_paused, start_run
 from app.workbench.project_files import remove_project_files, save_project_files
 from app.workbench.routers import github as github_routes
-from app.workbench.source_archive import merge_tests, read_tests
 from app.workbench.schemas import (
     AssetOut,
     DashboardStatsOut,
@@ -135,20 +133,6 @@ async def _from_github(session: Session, user: User, wb: Workbench, repo: str, b
     return data, f"{repo.split('/', 1)[1]}-{safe_branch}.zip", commit
 
 
-async def _with_tests(wb: Workbench, code: bytes, tests_upload: UploadFile) -> tuple[bytes, ProjectAsset]:
-    """Add the extra test files to the code archive; returns it and the test archive as uploaded."""
-    if not (tests_upload.filename or "").lower().endswith(".zip"):
-        raise HTTPException(400, "the test files must be a .zip file")
-    data = await _read(tests_upload, wb.settings.max_zip_mb, "test archive")
-    limit = wb.settings.max_uncompressed_mb * MB
-    try:
-        files = read_tests(data, max_entries=wb.settings.max_zip_entries, max_total_bytes=limit)
-        merged, _ = merge_tests(code, files, max_total_bytes=limit)
-    except UnsafeArchiveError as exc:
-        raise HTTPException(400, str(exc)) from None
-    return merged, _asset("test_archive", tests_upload.filename or "tests.zip", data, "application/zip")
-
-
 @router.post("", response_model=ProjectOut, status_code=201)
 async def create_project(
     name: str = Form(..., min_length=1, max_length=100),
@@ -160,7 +144,6 @@ async def create_project(
     github_repo: str = Form("", max_length=201, description="owner/name of a repository on the connected GitHub"),
     github_branch: str = Form("", max_length=255),
     technical_document: UploadFile | None = File(None, description="Optional technical guidance (.pdf)"),
-    test_archive: UploadFile | None = File(None, description="Optional extra test files (.zip), merged into the code"),
     user: User = Depends(current_user),
     wb: Workbench = Depends(get_workbench),
     session: Session = Depends(get_session),
@@ -181,11 +164,7 @@ async def create_project(
         zip_data, zip_name, commit = await _from_github(session, user, wb, repo, branch)
         source = {"source_kind": "github", "source_repo": repo, "source_branch": branch, "source_commit": commit}
 
-    assets = []
-    if test_archive is not None and test_archive.filename:
-        zip_data, tests_asset = await _with_tests(wb, zip_data, test_archive)
-        assets.append(tests_asset)
-    assets.insert(0, _asset("source_archive", zip_name, zip_data, "application/zip"))
+    assets = [_asset("source_archive", zip_name, zip_data, "application/zip")]
     if technical_document is not None and technical_document.filename:
         if not technical_document.filename.lower().endswith(".pdf"):
             raise HTTPException(400, "the technical document must be a .pdf file")

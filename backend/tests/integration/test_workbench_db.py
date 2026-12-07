@@ -451,7 +451,7 @@ def _github_api(state: dict):  # noqa: ANN202
     return httpx.MockTransport(handle)
 
 
-def test_project_from_a_connected_github_repository_with_extra_tests(harness, monkeypatch) -> None:
+def test_project_from_a_connected_github_repository(harness, monkeypatch) -> None:
     from urllib.parse import parse_qs, urlparse
 
     from app.workbench import github
@@ -487,14 +487,9 @@ def test_project_from_a_connected_github_repository_with_extra_tests(harness, mo
     assert [r["full_name"] for r in repos] == ["octo/shop"] and repos[0]["private"] is True
     assert client.get("/api/github/repos/octo/shop/branches", headers=headers).json() == {"branches": ["main", "feature/x"]}
 
-    tests_zip = io.BytesIO()
-    with zipfile.ZipFile(tests_zip, "w") as zf:
-        zf.writestr("tests/test_new.py", "def test_new():\n    assert True\n")
-        zf.writestr("tests/test_old.py", "def test_old():\n    assert 1 == 1\n")
     form = {"name": "Shop from GitHub", "migration_type": "Flask to FastAPI", "github_repo": "octo/shop",
             "github_branch": "main"}
-    files = {"test_archive": ("tests.zip", tests_zip.getvalue(), "application/zip"),
-             "technical_document": ("guide.pdf", sample_pdf(), "application/pdf")}
+    files = {"technical_document": ("guide.pdf", sample_pdf(), "application/pdf")}
     both = client.post("/api/projects", headers=headers, data=form,
                        files={**files, "source_archive": ("p.zip", _zip_bytes({"a.py": "x"}), "application/zip")})
     assert both.status_code == 400
@@ -503,13 +498,10 @@ def test_project_from_a_connected_github_repository_with_extra_tests(harness, mo
     project = created.json()
     assert (project["source_kind"], project["source_repo"], project["source_branch"], project["source_commit"]) == (
         "github", "octo/shop", "main", GH_SHA)
-    assert {a["kind"] for a in project["assets"]} == {"source_archive", "test_archive", "technical_document"}
+    assert {a["kind"] for a in project["assets"]} == {"source_archive", "technical_document"}
     paths = {f["path"] for f in client.get(f"/api/projects/{project['id']}/source-files", headers=headers).json()}
-    root = f"octo-shop-{GH_SHA[:7]}/"  # GitHub's top folder; extraction strips it, so the tests go inside it
-    assert {f"{root}app.py", f"{root}tests/test_new.py", f"{root}tests/test_old.py"} == paths
-    old = client.get(f"/api/projects/{project['id']}/source-files/content", headers=headers,
-                     params={"path": f"{root}tests/test_old.py"}).json()
-    assert "1 == 1" in old["text"]  # the uploaded test replaced the repository's
+    root = f"octo-shop-{GH_SHA[:7]}/"  # GitHub's top folder; extraction strips it
+    assert {f"{root}app.py", f"{root}tests/test_old.py"} == paths
 
     # The token stops working at GitHub: the connection ends and the user is asked to connect again.
     fake["revoked"] = True
