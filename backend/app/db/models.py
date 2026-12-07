@@ -86,6 +86,32 @@ class User(Base):
 
 
 # ============================================================== settings
+class ModelCatalogEntry(Base):
+    """Master list of the providers' models users may choose from (managed by the admin API only).
+
+    ``model`` is the id sent to the provider (Azure: the deployment name; own server: the name the
+    server serves). Inactive entries are hidden from the list but existing user entries keep working.
+    """
+
+    __tablename__ = "model_catalog"
+    __table_args__ = (
+        UniqueConstraint("provider", "model"),
+        CheckConstraint("provider IN ('gemini', 'openai', 'anthropic', 'azure_openai', 'openai_compatible')",
+                        name="provider"),
+        {"schema": "settings"},
+    )
+
+    id: Mapped[uuid.UUID] = _uuid()
+    provider: Mapped[str] = mapped_column(String(30), nullable=False)
+    model: Mapped[str] = mapped_column(String(120), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
 class ModelConfiguration(Base):
     """One model in a user's model list ("vault"): a cloud provider or the user's own server.
 
@@ -201,7 +227,7 @@ class Run(Base):
 
     __tablename__ = "runs"
     __table_args__ = (
-        CheckConstraint("status IN ('queued', 'running', 'completed', 'failed')", name="status"),
+        CheckConstraint("status IN ('queued', 'running', 'paused', 'completed', 'failed')", name="status"),
         CheckConstraint("overall_status IS NULL OR overall_status IN ('PASSED', 'PARTIALLY_VERIFIED', 'FAILED')",
                         name="overall_status"),
         Index("ix_runs_project_created", "project_id", "created_at"),
@@ -224,6 +250,8 @@ class Run(Base):
     token_usage: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     errors: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     limitations: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    # While paused: why, since when, at which step, and per model when it is expected back.
+    pause: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

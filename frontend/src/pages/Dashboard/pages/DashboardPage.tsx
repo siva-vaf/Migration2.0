@@ -8,7 +8,7 @@ import { routePaths } from "../../../routes/routePaths";
 import { useProjectsStore } from "../../../store/projectsStore";
 import { projectsApi } from "../../Projects/api/projectsApi";
 import type { DashboardStats } from "../../Projects/types/projectTypes";
-import { isRunActive } from "../../Workbench/workbenchPresentation";
+import { isRunWorking } from "../../Workbench/workbenchPresentation";
 import MigrationOverview from "../components/MigrationOverview";
 import ProjectEmptyState from "../components/ProjectEmptyState";
 import ProjectList, { ProjectListSkeleton } from "../components/ProjectList";
@@ -19,7 +19,7 @@ export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [statsFailed, setStatsFailed] = useState(false);
   const [query, setQuery] = useState("");
-  const anyActive = projects.some((p) => isRunActive(p.latest_run));
+  const anyActive = projects.some((p) => isRunWorking(p.latest_run)); // paused runs need no polling
 
   usePolling(
     async () => {

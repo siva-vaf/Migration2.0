@@ -3,6 +3,10 @@
 The inputs (source archive, optional technical document) are copied from the database into the
 job folder the core expects; the API keys are decrypted from ``settings.model_configurations``
 into memory only, registered for redaction, and handed to the core's LLM clients.
+
+A run whose models are all unavailable is paused (``app/jobs/runner.py``). :func:`resume_run`
+continues it from its LangGraph checkpoint with the user's *current* primary and fallback model
+(keys decrypted again); :func:`stop_run` ends it and keeps the partial results.
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ import shutil
 
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.db.models import ModelConfiguration, Project, Run, User
@@ -20,7 +24,8 @@ from app.workbench import model_vault
 from app.graph.nodes import remove_tree
 from app.graph.state import JobContext, JobInputs
 from app.jobs.store import new_job_id
-from app.llm.base import LLMError
+from app.graph.checkpoint import has_checkpoint
+from app.llm.base import PAUSING_ERRORS, LLMClient, LLMError, NoModelClient
 from app.llm.fallback import FallbackLLMClient
 from app.security import redact, registry
 from app.tools.zip_safe import is_zip_file
@@ -29,10 +34,19 @@ from app.workbench.persist import persist_run_results
 
 logger = logging.getLogger(__name__)
 ACTIVE = ("queued", "running")
+BUSY = (*ACTIVE, "paused")  # a project has at most one run that is not finished
 
 
 def after_run(wb: Workbench, run_id: str) -> None:
-    """Post-run hook: store results in PostgreSQL, then drop the job folder (unless configured to keep it)."""
+    """Post-run hook: store results in PostgreSQL, then drop the job folder (unless configured to keep it).
+
+    A paused run keeps its folder (checkpoint, workspace, answer journal) until it is resumed or stopped.
+    """
+    try:
+        if wb.store.get_status(run_id).get("status") == "paused":
+            return
+    except (OSError, ValueError, KeyError):
+        pass
     if persist_run_results(wb.db, wb.store, run_id) and not wb.settings.keep_job_files:
         try:
             remove_tree(wb.store.paths(run_id).root)
@@ -40,11 +54,19 @@ def after_run(wb: Workbench, run_id: str) -> None:
             logger.warning("run %s: job folder could not be removed", run_id)
 
 
-async def start_run(wb: Workbench, session: Session, user: User, project: Project, *, model_slot: str,
-                    use_fallback: bool, max_repair_iterations: int | None) -> Run:
+class Models:
+    """The LLM client of a run (primary, optionally wrapped with its fallback) and the secrets it holds."""
+
+    def __init__(self, llm: LLMClient, primary: str, fallback: str, secrets: tuple[str, ...]) -> None:
+        self.llm, self.primary, self.fallback, self.secrets = llm, primary, fallback, secrets
+
+
+def _models(wb: Workbench, session: Session, user: User, model_slot: str, use_fallback: bool) -> Models:
+    """Build the run's model client from the user's model roles (keys decrypted into memory only).
+
+    The caller must register ``secrets`` for redaction before any call is made.
+    """
     settings = wb.settings
-    if session.scalar(select(Run.id).where(Run.project_id == project.id, Run.status.in_(ACTIVE))):
-        raise HTTPException(409, "a run of this project is already in progress")
     roles = model_vault.roles(session, user)
     by_role = {"primary": roles.primary_id, "secondary": roles.fallback_id}
     chosen = session.get(ModelConfiguration, by_role[model_slot]) if by_role.get(model_slot) else None
@@ -53,6 +75,32 @@ async def start_run(wb: Workbench, session: Session, user: User, project: Projec
         raise HTTPException(400, f"choose a {which} model in Settings → AI Models first")
     other_id = by_role["secondary" if model_slot == "primary" else "primary"] if use_fallback else None
     other = session.get(ModelConfiguration, other_id) if other_id else None
+    spec = model_vault.spec_of(chosen, wb.vault, settings)
+    fallback_spec = model_vault.spec_of(other, wb.vault, settings) if other else None
+    if fallback_spec == spec:
+        fallback_spec = None  # same model, endpoint and key: nothing to fall back to
+    secrets = tuple(dict.fromkeys(k for k in (spec.api_key, fallback_spec.api_key if fallback_spec else "") if k))
+    llm = wb.make_llm(spec, settings)
+    if fallback_spec:
+        llm = FallbackLLMClient(llm, wb.make_llm(fallback_spec, settings),
+                                token_budget=settings.token_budget, json_retries=settings.llm_json_retries)
+    llm.pause_when_unavailable = True  # all models out: pause the run instead of failing it
+    return Models(llm, chosen.model, fallback_spec.model if fallback_spec else "", secrets)
+
+
+def _attach_notices(ctx: JobContext) -> None:
+    if isinstance(ctx.llm, FallbackLLMClient):
+        ctx.llm.set_notice_handler(lambda message: ctx.event("llm", message, "warning"))
+
+
+async def start_run(wb: Workbench, session: Session, user: User, project: Project, *, model_slot: str,
+                    use_fallback: bool, max_repair_iterations: int | None) -> Run:
+    settings = wb.settings
+    busy = session.scalar(select(Run.status).where(Run.project_id == project.id, Run.status.in_(BUSY)))
+    if busy == "paused":
+        raise HTTPException(409, "a run of this project is paused: resume it or stop it on the Pipeline tab first")
+    if busy:
+        raise HTTPException(409, "a run of this project is already in progress")
     assets = {a.kind: a for a in project.assets}
     if "source_archive" not in assets:
         raise HTTPException(400, "the project has no source archive")
@@ -60,12 +108,9 @@ async def start_run(wb: Workbench, session: Session, user: User, project: Projec
     if not 0 <= repairs <= settings.max_repair_iterations_cap:
         raise HTTPException(422, f"max_repair_iterations must be between 0 and {settings.max_repair_iterations_cap}")
 
-    spec = model_vault.spec_of(chosen, wb.vault, settings)
-    fallback_spec = model_vault.spec_of(other, wb.vault, settings) if other else None
-    if fallback_spec == spec:
-        fallback_spec = None  # same model, endpoint and key: nothing to fall back to
-    fallback_model = fallback_spec.model if fallback_spec else ""
-    secrets = tuple(dict.fromkeys(k for k in (spec.api_key, fallback_spec.api_key if fallback_spec else "") if k))
+    models = _models(wb, session, user, model_slot, use_fallback)
+    secrets, fallback_model = models.secrets, models.fallback
+    chosen_model = models.primary
 
     run_id = new_job_id()
     paths = wb.store.paths(run_id)
@@ -81,10 +126,7 @@ async def start_run(wb: Workbench, session: Session, user: User, project: Projec
         for secret in secrets:
             registry.register(secret)
         registered = True
-        llm = wb.make_llm(spec, settings)
-        if fallback_spec:
-            llm = FallbackLLMClient(llm, wb.make_llm(fallback_spec, settings),
-                                    token_budget=settings.token_budget, json_retries=settings.llm_json_retries)
+        llm = models.llm
         if settings.validate_llm_on_submit:
             try:
                 await run_in_threadpool(llm.validate_credentials)
@@ -92,27 +134,26 @@ async def start_run(wb: Workbench, session: Session, user: User, project: Projec
                 raise HTTPException(400, f"Model check failed. {redact(str(exc), *secrets)}") from None
 
         run = Run(id=run_id, project_id=project.id, started_by=user.id, status="queued", phase="queued",
-                  primary_model=chosen.model, fallback_model=fallback_model, max_repair_iterations=repairs)
+                  primary_model=chosen_model, fallback_model=fallback_model, max_repair_iterations=repairs)
         session.add(run)
         session.commit()  # the row must exist before the worker mirrors status into it
         committed = True
 
         meta = {"migration_type": project.migration_type, "source_stack": project.source_stack,
-                "target_stack": project.target_stack, "model": chosen.model, "fallback_model": fallback_model,
+                "target_stack": project.target_stack, "model": chosen_model, "fallback_model": fallback_model,
                 "max_repair_iterations": repairs, "project_id": str(project.id),
                 "project_zip_name": assets["source_archive"].filename,
                 "technical_document_name": assets["technical_document"].filename
-                if "technical_document" in assets else ""}
+                if "technical_document" in assets else "", "resumable": True}
         wb.store.create(run_id, meta)
         ctx = JobContext(
             job_id=run_id, settings=settings, store=wb.store, llm=llm,
             inputs=JobInputs(migration_type=project.migration_type, source_stack=project.source_stack,
-                             target_stack=project.target_stack, model=chosen.model,
+                             target_stack=project.target_stack, model=chosen_model,
                              max_repair_iterations=repairs, fallback_model=fallback_model),
             executor_factory=wb.make_executor, secrets=secrets, created_at=wb.store.read_job(run_id)["created_at"],
         )
-        if isinstance(llm, FallbackLLMClient):
-            llm.set_notice_handler(lambda message: ctx.event("llm", message, "warning"))
+        _attach_notices(ctx)
         wb.runner.submit(ctx, after=lambda job_id: after_run(wb, job_id))
         registered = False  # the job now owns the registration
         return run
@@ -127,3 +168,90 @@ async def start_run(wb: Workbench, session: Session, user: User, project: Projec
         if registered:
             for secret in secrets:
                 registry.unregister(secret)
+
+
+def _paused_job(wb: Workbench, run: Run) -> dict:
+    if run.status != "paused":
+        raise HTTPException(409, f"the run is {run.status}, not paused")
+    if not wb.store.exists(run.id) or not has_checkpoint(wb.store.paths(run.id).checkpoint):
+        raise HTTPException(409, "the saved state of this paused run is missing; stop it and start a new run")
+    return wb.store.read_job(run.id)
+
+
+def _context(wb: Workbench, run: Run, job: dict, llm: LLMClient, secrets: tuple[str, ...]) -> JobContext:
+    return JobContext(
+        job_id=run.id, settings=wb.settings, store=wb.store, llm=llm,
+        inputs=JobInputs(migration_type=job.get("migration_type", ""), source_stack=job.get("source_stack", ""),
+                         target_stack=job.get("target_stack", ""), model=llm.model,
+                         max_repair_iterations=int(job.get("max_repair_iterations", run.max_repair_iterations)),
+                         fallback_model=job.get("fallback_model", "")),
+        executor_factory=wb.make_executor, secrets=secrets, created_at=job.get("created_at", ""),
+    )
+
+
+def _claim(wb: Workbench, session: Session, run: Run) -> None:
+    """paused -> queued in one statement, so a double click cannot resume (or stop) the run twice."""
+    claimed = session.execute(update(Run).where(Run.id == run.id, Run.status == "paused")
+                              .values(status="queued")).rowcount
+    session.commit()
+    if not claimed:
+        raise HTTPException(409, "the run is no longer paused")
+    wb.store.update_status(run.id, status="queued")
+
+
+async def resume_run(wb: Workbench, session: Session, user: User, run: Run) -> Run:
+    """Continue a paused run from its checkpoint with the user's current primary (+ fallback) model.
+
+    The models are checked first: if they are still unavailable, the run stays paused, its model
+    times are refreshed, and the answer says why.
+    """
+    job = _paused_job(wb, run)
+    models = _models(wb, session, user, "primary", use_fallback=True)
+    for secret in models.secrets:
+        registry.register(secret)
+    submitted = False
+    try:
+        try:
+            await run_in_threadpool(models.llm.validate_credentials)
+        except LLMError as exc:
+            detail = redact(str(exc), *models.secrets)
+            if isinstance(exc, PAUSING_ERRORS):
+                status = [{**m, "reason": redact(m["reason"], *models.secrets)}
+                          for m in models.llm.unavailable_models(exc)]
+                times = sorted(m["available_at"] for m in status if m.get("available_at"))
+                run.pause = {**(run.pause or {}), "models": status, "available_at": times[0] if times else None}
+                wb.store.update_status(run.id, pause=run.pause)
+                session.commit()
+            raise HTTPException(409, f"Still not available, so the run stays paused. {detail}") from None
+        _claim(wb, session, run)
+        run.primary_model, run.fallback_model = models.primary, models.fallback
+        session.commit()
+        ctx = _context(wb, run, job, models.llm, models.secrets)
+        _attach_notices(ctx)
+        wb.runner.submit(ctx, after=lambda job_id: after_run(wb, job_id), resume=True)
+        submitted = True  # the job now owns the key registration
+        session.refresh(run)
+        return run
+    finally:
+        if not submitted:
+            for secret in models.secrets:
+                registry.unregister(secret)
+
+
+def stop_run(wb: Workbench, session: Session, run: Run) -> Run:
+    """End a paused run: the remaining steps are skipped; the partial results are packaged and saved."""
+    job = _paused_job(wb, run)
+    _claim(wb, session, run)
+    llm = NoModelClient(job.get("model", ""), token_budget=wb.settings.token_budget)
+    ctx = _context(wb, run, job, llm, ())
+    wb.runner.submit(ctx, after=lambda job_id: after_run(wb, job_id), resume=True,
+                     stop_reason="Stopped by the user while paused; the results are partial.")
+    session.refresh(run)
+    return run
+
+
+def discard_paused(wb: Workbench, run_ids: list[str]) -> None:
+    """Remove the job folders of paused runs (their project is being deleted)."""
+    for run_id in run_ids:
+        if wb.store.exists(run_id):
+            remove_tree(wb.store.paths(run_id).root)

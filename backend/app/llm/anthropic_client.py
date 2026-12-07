@@ -15,7 +15,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.llm.base import LLMClient, LLMCredentialsError, LLMError, RawResponse
+from app.llm.base import LLMClient, LLMCredentialsError, LLMError, LLMUnavailable, RawResponse
 from app.llm.spec import ModelSpec
 from app.security import redact
 
@@ -61,18 +61,26 @@ class AnthropicClient(LLMClient):
         if isinstance(exc, sdk.NotFoundError):
             return LLMCredentialsError(f'Model "{self.model}" was not found for this Anthropic API key.')
         if isinstance(exc, sdk.RateLimitError):
-            return LLMError(f"Anthropic rate limit reached for {self.model}. Try again in a minute, or use another model.")
+            return LLMUnavailable(f"Anthropic rate limit reached for {self.model}. Try again in a minute, or use "
+                                  "another model.", self._retry_after(exc))
         if isinstance(exc, sdk.APITimeoutError):
-            return LLMError(f"Anthropic did not answer in time for {self.model}. Try again.")
+            return LLMUnavailable(f"Anthropic did not answer in time for {self.model}. Try again.")
         if isinstance(exc, sdk.APIConnectionError):
-            return LLMError("Could not reach the Anthropic API. Check the server's internet connection.")
+            return LLMUnavailable("Could not reach the Anthropic API. Check the server's internet connection.")
         if isinstance(exc, sdk.APIStatusError):
             if exc.status_code >= 500:
-                return LLMError(f"Anthropic is temporarily unavailable (error {exc.status_code}). Try again later.")
+                return LLMUnavailable(f"Anthropic is temporarily unavailable (error {exc.status_code}). Try again later.")
             message = getattr(exc, "message", "") or str(exc)
             return LLMError(f"Anthropic rejected the request for {self.model} (error {exc.status_code}): "
                             f"{redact(message, self._api_key)[:300]}")
         return LLMError(f"Anthropic call failed: {type(exc).__name__}")
+
+    @staticmethod
+    def _retry_after(exc: Exception) -> float | None:
+        try:
+            return float(exc.response.headers.get("retry-after", ""))  # type: ignore[attr-defined]
+        except (AttributeError, TypeError, ValueError):
+            return None
 
     def _check_stop(self, response: Any) -> None:
         if response.stop_reason == "refusal":

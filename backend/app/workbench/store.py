@@ -37,6 +37,10 @@ class DbMirroredJobStore(JobStore):
         }
         if status.get("status") == "running":
             values["status"] = "running"
+            values["pause"] = None
+        elif status.get("status") == "paused":
+            values["status"] = "paused"
+            values["pause"] = status.get("pause")
         elif status.get("status") in FINAL:
             # Final status is written by persist_run_results once everything is stored.
             values["phase"] = "saving_results" if status.get("phase") == "done" else values["phase"]

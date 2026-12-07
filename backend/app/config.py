@@ -95,6 +95,10 @@ class Settings(BaseSettings):
     vllm_api_key: str = Field(default="", validation_alias=AliasChoices("VLLM_API_KEY", "MIG_VLLM_API_KEY"))
     vllm_model: str = Field(default="", validation_alias=AliasChoices("VLLM_MODEL", "MIG_VLLM_MODEL"))
 
+    # Token for the admin API that manages the model catalog (/api/admin/model-catalog), sent as the
+    # X-Admin-Token header. Empty: the admin API is switched off. Users can only pick from the catalog.
+    admin_api_token: str = Field(default="", validation_alias=AliasChoices("ADMIN_API_TOKEN", "MIG_ADMIN_API_TOKEN"))
+
     # Document / prompt sizing
     doc_chunk_chars: int = 4000
     doc_summary_threshold_chars: int = 24_000

@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.llm.base import LLMClient, LLMCredentialsError, LLMError, RawResponse
+from app.llm.base import LLMClient, LLMCredentialsError, LLMError, LLMUnavailable, RawResponse
 from app.security import redact
 
 logger = logging.getLogger(__name__)
@@ -149,7 +149,7 @@ class GeminiClient(LLMClient):
                 code = getattr(exc, "code", None)
                 if code == 429 and server_retry_delay_s(exc) > MAX_USEFUL_RETRY_DELAY_S:
                     # e.g. a daily quota: retrying now only burns time (and possibly more quota)
-                    raise LLMError(self._readable(exc)) from None
+                    raise LLMUnavailable(self._readable(exc), server_retry_delay_s(exc)) from None
                 if code in RETRYABLE_CODES and attempt < max_retries:
                     delay = self.backoff_base_s * (2**attempt) + random.uniform(0, self.backoff_base_s)
                     logger.warning("gemini transient error code=%s, retry %d in %.1fs", code, attempt + 1, delay)
@@ -158,19 +158,22 @@ class GeminiClient(LLMClient):
                     continue
                 if code in CREDENTIAL_CODES:
                     raise LLMCredentialsError(self._readable(exc)) from None
+                if code in RETRYABLE_CODES:  # quota / rate limit / outage that outlasted the retries
+                    raise LLMUnavailable(self._readable(exc), server_retry_delay_s(exc) if code == 429 else None) from None
                 raise LLMError(self._readable(exc)) from None
             except (ConnectionError, TimeoutError, OSError) as exc:
                 if attempt < max_retries:
                     time.sleep(self.backoff_base_s * (2**attempt))
                     attempt += 1
                     continue
-                raise LLMError(self._readable(exc)) from None
+                raise LLMUnavailable(self._readable(exc)) from None
             except Exception as exc:  # noqa: BLE001 - SDK/httpx errors; never leak the key
-                if type(exc).__module__.startswith("httpx") and attempt < max_retries:
+                network = type(exc).__module__.startswith("httpx")
+                if network and attempt < max_retries:
                     time.sleep(self.backoff_base_s * (2**attempt))
                     attempt += 1
                     continue
-                raise LLMError(self._readable(exc)) from None
+                raise (LLMUnavailable if network else LLMError)(self._readable(exc)) from None
 
     def _generate(self, *, system: str, prompt: str, schema: type[BaseModel], meta: dict[str, Any]) -> RawResponse:
         config = self._types.GenerateContentConfig(

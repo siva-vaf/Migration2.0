@@ -4,7 +4,7 @@ import type { DashboardStats } from "../../Projects/types/projectTypes";
 const METRICS: { key: keyof DashboardStats; label: string; tone?: "info" | "ok" | "warn" | "bad" }[] = [
   { key: "projects", label: "Projects" },
   { key: "runs", label: "Migration runs" },
-  { key: "running", label: "Running", tone: "info" },
+  { key: "running", label: "In progress", tone: "info" },
   { key: "passed", label: "Passed", tone: "ok" },
   { key: "partially_verified", label: "Partially verified", tone: "warn" },
   { key: "failed", label: "Failed", tone: "bad" },

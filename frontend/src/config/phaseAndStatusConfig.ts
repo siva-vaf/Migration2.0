@@ -22,6 +22,7 @@ export const FINISHED_JOB_STATUSES: ReadonlySet<JobStatus> = new Set<JobStatus>(
 export const jobStatusTone: Record<JobStatus, Tone> = {
   queued: "neutral",
   running: "info",
+  paused: "warn",
   completed: "ok",
   failed: "bad",
 };

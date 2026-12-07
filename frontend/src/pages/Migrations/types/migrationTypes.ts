@@ -1,6 +1,7 @@
 // Mirrors backend/app/schemas.py (SubmitResponse, JobStatusResponse, TestReport).
 
-export type JobStatus = "queued" | "running" | "completed" | "failed";
+/** "paused": every model was unavailable; the run waits for Resume (or Stop). */
+export type JobStatus = "queued" | "running" | "paused" | "completed" | "failed";
 export type OverallStatus = "PASSED" | "PARTIALLY_VERIFIED" | "FAILED";
 export type TestOutcome = "passed" | "failed" | "error" | "skipped" | "not_run" | "missing";
 

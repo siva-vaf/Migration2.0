@@ -3,8 +3,13 @@ import { FINISHED_JOB_STATUSES, type Tone } from "../../config/phaseAndStatusCon
 import { jobStatusBadge, overallStatusBadge } from "../Migrations/migrationPresentation";
 import type { FileChangeKind, RunSummary } from "../Projects/types/projectTypes";
 
+/** Not finished yet: queued, running or paused (a paused run still blocks a new run of the project). */
 export const isRunActive = (run: Pick<RunSummary, "status"> | null | undefined) =>
   !!run && !FINISHED_JOB_STATUSES.has(run.status);
+
+/** Actually working right now (paused runs change only when the user resumes or stops them). */
+export const isRunWorking = (run: Pick<RunSummary, "status"> | null | undefined) =>
+  !!run && (run.status === "queued" || run.status === "running");
 
 /** Badge for a run: the verdict once finished, otherwise the live status. */
 export function runBadge(run: RunSummary): { tone: Tone; label: string } {

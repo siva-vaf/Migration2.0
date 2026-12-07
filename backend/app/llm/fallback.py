@@ -6,7 +6,11 @@ failure, unknown model ...), the call is repeated on the fallback model, and the
 rest of the job stays on the fallback (no flip-flopping between models).
 
 Invalid JSON and the token budget are handled by :meth:`LLMClient.generate_json`
-around this class, so they never trigger a switch. Token usage is counted once,
+around this class, so they never trigger a switch.
+
+If the fallback fails too and both failures mean "not available right now" (quota, outage, bad
+key ...), the error raised is an :class:`LLMUnavailable`, and :meth:`unavailable_models` reports
+both models with the time each provider said it is back, so a workbench run pauses. Token usage is counted once,
 on this wrapper, for whichever model answered.
 """
 
@@ -20,7 +24,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.llm.base import LLMClient, LLMCredentialsError, LLMError, RawResponse
+from app.llm.base import (PAUSING_ERRORS, LLMClient, LLMCredentialsError, LLMError, LLMUnavailable, RawResponse,
+                           model_status)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +43,8 @@ class FallbackLLMClient(LLMClient):
         self.fallback_available = True
         self.switch_reason = ""
         self.notices: list[str] = []
+        self.primary_error: LLMError | None = None
+        self.fallback_error: LLMError | None = None
         self._on_notice: Callable[[str], None] | None = None
         self._lock = threading.Lock()
 
@@ -84,21 +91,33 @@ class FallbackLLMClient(LLMClient):
                    else f"Primary model {self.primary_model}")
         self._notice(f"{primary} failed ({reason[:300]}); switched to {self._fallback_label} for the rest of the job.")
 
+    def unavailable_models(self, exc: LLMError) -> list[dict]:
+        models = []
+        if self.primary_error is not None:
+            models.append(model_status("primary", self.primary_model, self.primary_error))
+        if self.fallback_error is not None:
+            models.append(model_status("fallback", self.fallback_model, self.fallback_error))
+        return models or super().unavailable_models(exc)
+
     def _generate(self, *, system: str, prompt: str, schema: type[BaseModel], meta: dict[str, Any]) -> RawResponse:
         if not self.switched:
             try:
                 return self.primary._generate(system=system, prompt=prompt, schema=schema, meta=meta)
             except LLMError as exc:
+                self.primary_error = exc
                 if not self.fallback_available:
                     raise
                 self._switch(str(exc))
         try:
             return self.fallback._generate(system=system, prompt=prompt, schema=schema, meta=meta)
         except LLMError as exc:
+            self.fallback_error = exc
+            both_out = isinstance(exc, PAUSING_ERRORS) and isinstance(self.primary_error, PAUSING_ERRORS)
+            kind = LLMUnavailable if both_out else LLMError
             if self._same_model and str(exc) == self.switch_reason:  # e.g. two keys, one Google project quota
-                raise LLMError(f"Primary and fallback model: {exc}") from None
-            raise LLMError(f"{self._fallback_label} also failed: {exc} "
-                           f"(primary: {self.switch_reason[:300]})") from None
+                raise kind(f"Primary and fallback model: {exc}") from None
+            raise kind(f"{self._fallback_label} also failed: {exc} "
+                       f"(primary: {self.switch_reason[:300]})") from None
 
     def validate_credentials(self) -> None:
         """Check the primary; if it fails, the job may still start on the fallback.
@@ -121,6 +140,7 @@ class FallbackLLMClient(LLMClient):
         for client, (p0, c0) in zip((self.primary, self.fallback), before):
             self.usage.add(client.usage.prompt_tokens - p0, client.usage.completion_tokens - c0)
 
+        self.primary_error, self.fallback_error = primary_exc, fallback_exc
         if primary_exc is not None:
             if fallback_exc is not None:
                 if self._same_model and str(primary_exc) == str(fallback_exc):  # e.g. two keys, one Google project quota

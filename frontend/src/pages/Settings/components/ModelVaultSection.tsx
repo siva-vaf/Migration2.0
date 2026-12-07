@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Button from "../../../components/ui/Button";
 import Icon from "../../../components/ui/Icon";
 import { providerOption } from "../../../config/aiModelSourceOptions";
@@ -6,7 +6,7 @@ import { useToast } from "../../../context/ToastContext";
 import { classNames } from "../../../utils/classNames";
 import { formatDateTime } from "../../../utils/formatters";
 import { settingsApi, slotsOf } from "../api/settingsApi";
-import type { ModelEntry, ModelTestResult, ModelVault } from "../types/settingsTypes";
+import type { CatalogModel, ModelEntry, ModelTestResult, ModelVault } from "../types/settingsTypes";
 import ModelDialog from "./ModelDialog";
 import ModelExecutionFlow from "./ModelExecutionFlow";
 import ProviderLogo from "./ProviderLogo";
@@ -26,6 +26,15 @@ export default function ModelVaultSection({ vault, onChange }: { vault: ModelVau
   const [dialog, setDialog] = useState<{ entry: ModelEntry | null } | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // "<id>:test" | "<id>:remove" | "roles"
   const [tests, setTests] = useState<Record<string, ModelTestResult>>({});
+  const [catalog, setCatalog] = useState<CatalogModel[]>([]);
+
+  // The models users may choose from (managed by the admin API, read-only here).
+  useEffect(() => {
+    settingsApi
+      .catalog()
+      .then(setCatalog)
+      .catch((e: Error) => showToast(`Could not load the model list: ${e.message}`, "error"));
+  }, [showToast]);
 
   const reload = async () => onChange(await settingsApi.models());
 
@@ -202,6 +211,7 @@ export default function ModelVaultSection({ vault, onChange }: { vault: ModelVau
         open={dialog !== null}
         entry={dialog?.entry ?? null}
         preset={vault.self_hosted_preset}
+        catalog={catalog}
         takenNames={options.filter((m) => m.id !== dialog?.entry?.id).map((m) => m.name)}
         onClose={() => setDialog(null)}
         onSaved={saved}

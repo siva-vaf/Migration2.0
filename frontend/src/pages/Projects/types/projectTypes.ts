@@ -10,6 +10,26 @@ export interface ProjectAsset {
   created_at: string;
 }
 
+/** One model's state while a run is paused. */
+export interface PausedModel {
+  role: "primary" | "fallback";
+  model: string;
+  reason: string;
+  /** When the provider said the model is back (ISO), or null if it did not say. */
+  available_at: string | null;
+}
+
+/** Why and since when a run is paused (backend app/jobs/runner.py). */
+export interface RunPause {
+  kind: "models" | "restart";
+  message: string;
+  phase: string;
+  paused_at: string;
+  /** The earliest time a model is expected back, or null. */
+  available_at: string | null;
+  models: PausedModel[];
+}
+
 export interface RunSummary {
   id: string;
   status: JobStatus;
@@ -20,6 +40,7 @@ export interface RunSummary {
   fallback_model: string;
   created_at: string;
   finished_at: string | null;
+  pause?: RunPause | null;
 }
 
 export interface Project {

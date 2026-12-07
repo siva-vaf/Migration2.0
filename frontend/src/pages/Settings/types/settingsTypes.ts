@@ -23,6 +23,17 @@ export interface ModelEntry {
   updated_at: string;
 }
 
+/** One model of the catalog (master list, managed by the admin API) that users choose from. */
+export interface CatalogModel {
+  id: string;
+  provider: ProviderId;
+  model: string;
+  label: string;
+  description: string;
+  sort_order: number;
+  is_active: boolean;
+}
+
 export interface SelfHostedPreset {
   base_url: string;
   model: string;

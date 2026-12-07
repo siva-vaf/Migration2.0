@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel
 
-from app.llm.base import LLMClient, LLMCredentialsError, LLMError, RawResponse
+from app.llm.base import LLMClient, LLMCredentialsError, LLMError, LLMUnavailable, RawResponse
 from app.llm.gemini import MAX_USEFUL_RETRY_DELAY_S, RETRYABLE_CODES, _wait_text
 from app.llm.spec import AZURE_DEFAULT_API_VERSION, OPENAI_URL, PROVIDERS, ModelSpec
 from app.security import redact
@@ -143,10 +143,10 @@ class OpenAICompatibleClient(LLMClient):
             where = "deployment" if self.spec.provider == "azure_openai" else "model or endpoint"
             return LLMCredentialsError(f'{self.label}: {where} "{self.model}" was not found at {self._host}.{hint}')
         if code == 429:
-            return LLMError(f"{self.label} rate limit or quota reached for {self.model}. Try again later, "
-                            "or use another model.")
+            return LLMUnavailable(f"{self.label} rate limit or quota reached for {self.model}. Try again later, "
+                                  "or use another model.", self._retry_after(resp))
         if code >= 500:
-            return LLMError(f"{self.label} at {self._host} is unavailable (error {code}). Try again later.")
+            return LLMUnavailable(f"{self.label} at {self._host} is unavailable (error {code}). Try again later.")
         return LLMError(f"{self.label} rejected the request for {self.model} (error {code}): {detail}")
 
     @staticmethod
@@ -165,14 +165,14 @@ class OpenAICompatibleClient(LLMClient):
                 if attempt < max_retries:
                     time.sleep(self.backoff_base_s * (2**attempt))
                     continue
-                raise LLMError(f"{self.label} at {self._host} did not answer within {_wait_text(timeout)}.") from None
+                raise LLMUnavailable(f"{self.label} at {self._host} did not answer within {_wait_text(timeout)}.") from None
             except httpx.HTTPError as exc:
                 if attempt < max_retries:
                     time.sleep(self.backoff_base_s * (2**attempt))
                     continue
                 logger.warning("%s unreachable: %s", self.label, self._safe(f"{type(exc).__name__}: {exc}"))
-                raise LLMError(f"Could not reach {self.label} at {self._host}. Check that the server is running "
-                               "and the URL is right.") from None
+                raise LLMUnavailable(f"Could not reach {self.label} at {self._host}. Check that the server is "
+                                     "running and the URL is right.") from None
             if resp.is_success:
                 try:
                     return resp.json()

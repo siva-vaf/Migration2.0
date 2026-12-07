@@ -20,6 +20,7 @@ from sqlalchemy import text
 
 from app.config import Settings
 from app.db.session import Database
+from app.llm.base import LLMUnavailable
 from app.llm.fake import FakeLLMClient
 from app.main import create_app
 from tests.conftest import TEST_API_KEY, assert_secret_absent, project_zip, sample_pdf
@@ -37,6 +38,7 @@ def _test_settings(tmp: Path) -> Settings:
         _env_file=None, db_user=env.db_user, db_password=env.db_password, db_host=env.db_host, db_port=env.db_port,
         db_name=f"{env.db_name}_test", jwt_secret="t" * 48, secrets_key=Fernet.generate_key().decode(),
         data_dir=tmp / "data", venv_system_site_packages=True, command_timeout_s=300, max_concurrent_jobs=2,
+        admin_api_token=ADMIN_TOKEN,
     )
 
 
@@ -67,10 +69,35 @@ def harness(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[TestClie
     db.dispose()
 
     def factory(spec, _settings: Settings) -> FakeLLMClient:  # noqa: ANN001
-        return FakeLLMClient(build_responses("good"), model=spec.model)
+        return OutageLLM(build_responses("good"), model=spec.model)
 
     with TestClient(create_app(settings=settings, llm_factory=factory)) as client:
         yield client, settings, tmp
+
+
+ADMIN_TOKEN = "admin-test-token-" + "x" * 24
+ADMIN = {"X-Admin-Token": ADMIN_TOKEN}
+
+
+# Simulated provider outage: after ``after`` successful migration answers, every model reports its
+# quota as used up for an hour; ``validate`` makes the start/resume check fail too.
+OUTAGE: dict = {"after": None, "count": 0, "validate": False}
+
+
+class OutageLLM(FakeLLMClient):
+    def _generate(self, *, system, prompt, schema, meta):  # noqa: ANN001
+        if OUTAGE["after"] is not None and meta.get("agent") == "migration":
+            with self._lock:
+                OUTAGE["count"] += 1
+                out = OUTAGE["count"] > OUTAGE["after"]
+            if out:
+                raise LLMUnavailable(f"Gemini quota reached for {self.model}.", 3600)
+        return super()._generate(system=system, prompt=prompt, schema=schema, meta=meta)
+
+    def validate_credentials(self) -> None:
+        if OUTAGE["validate"]:
+            raise LLMUnavailable(f"Gemini quota reached for {self.model}.", 1800)
+        super().validate_credentials()
 
 
 def _register(client: TestClient, email: str) -> dict:
@@ -79,11 +106,12 @@ def _register(client: TestClient, email: str) -> dict:
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
-def _wait(client: TestClient, headers: dict, run_id: str, timeout_s: float = 900) -> dict:
+def _wait(client: TestClient, headers: dict, run_id: str, timeout_s: float = 900,
+          until: tuple[str, ...] = ("completed", "failed")) -> dict:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         run = client.get(f"/api/runs/{run_id}", headers=headers).json()
-        if run["status"] in ("completed", "failed"):
+        if run["status"] in until:
             return run
         time.sleep(0.5)
     raise AssertionError(f"run {run_id} did not finish: {run}")
@@ -125,9 +153,15 @@ def test_models_are_stored_encrypted(harness) -> None:
     assert out["model"] == "gemini-2.5-flash" and out["api_key_hint"].endswith(TEST_API_KEY[-4:])
     assert client.post(f"/api/settings/models/{out['id']}/test", headers=headers).json()["ok"] is True
 
-    # Own server: no key needed; the URL is checked.
+    # Only models from the catalog can be chosen; the admin API adds them.
     own = {"name": "Qwen local", "location": "self_hosted", "provider": "openai_compatible",
-           "model": "Qwen2.5-32B-Instruct-AWQ"}
+           "model": "Qwen2.5-32B-Instruct-AWQ", "base_url": "http://192.168.0.100:8001/v1"}
+    unlisted = client.post("/api/settings/models", headers=headers, json=own)
+    assert unlisted.status_code == 422 and "not in the model list" in unlisted.json()["detail"]
+    added = client.post("/api/admin/model-catalog", headers=ADMIN, json={
+        "provider": "openai_compatible", "model": "Qwen2.5-32B-Instruct-AWQ", "label": "Qwen 2.5 32B (AWQ)"})
+    assert added.status_code == 201, added.text
+    own.pop("base_url")
     assert client.post("/api/settings/models", headers=headers, json=own).status_code == 422  # URL required
     assert client.post("/api/settings/models", headers=headers,
                        json={**own, "base_url": "ftp://x"}).status_code == 422
@@ -265,3 +299,105 @@ def test_project_run_is_stored_in_database(harness) -> None:
     assert client.delete(f"/api/projects/{project['id']}", headers=headers).status_code == 204
     assert not folder.exists()
     assert client.get(f"/api/runs/{run_id}", headers=headers).status_code == 404
+
+
+def test_run_pauses_when_every_model_is_out_and_resumes_where_it_stopped(harness) -> None:
+    client, settings, tmp = harness
+    headers = _register(client, "pause@example.com")
+    ids = [client.post("/api/settings/models", headers=headers,
+                       json={"name": name, "model": "gemini-2.5-pro", "api_key": key}).json()["id"]
+           for name, key in (("Gemini A", TEST_API_KEY), ("Gemini B", "AIzaSy-second-pause-key-000999"))]
+    client.put("/api/settings/models-roles", headers=headers, json={"primary_id": ids[0], "fallback_id": ids[1]})
+    zip_path = project_zip(tmp)
+
+    def project(name: str) -> str:
+        resp = client.post("/api/projects", headers=headers, files={
+            "source_archive": (zip_path.name, zip_path.read_bytes(), "application/zip")},
+            data={"name": name, "migration_type": "Flask to FastAPI", "target_stack": "Python 3.12 / FastAPI"})
+        assert resp.status_code == 201, resp.text
+        return resp.json()["id"]
+
+    def start_paused(project_id: str) -> dict:
+        OUTAGE.update(after=1, count=0, validate=False)
+        started = client.post(f"/api/projects/{project_id}/runs", headers=headers, json={"model_slot": "primary"})
+        assert started.status_code == 202, started.text
+        return _wait(client, headers, started.json()["id"], until=("paused", "completed", "failed"))
+
+    try:
+        pid = project("Paused API")
+        run = start_paused(pid)
+        assert run["status"] == "paused", run
+        pause = run["pause"]
+        assert pause["kind"] == "models" and pause["phase"] == "migration" and pause["available_at"]
+        assert [m["role"] for m in pause["models"]] == ["primary", "fallback"]
+        assert all(m["available_at"] for m in pause["models"]) and "quota" in pause["models"][0]["reason"]
+        job = settings.jobs_dir / run["id"]
+        assert (job / "checkpoint.json").is_file() and (job / "llm_journal.jsonl").is_file()
+        assert TEST_API_KEY not in (job / "checkpoint.json").read_text(encoding="utf-8")
+        conflict = client.post(f"/api/projects/{pid}/runs", headers=headers, json={})
+        assert conflict.status_code == 409 and "paused" in conflict.json()["detail"]
+
+        OUTAGE["validate"] = True  # still out: stays paused, with fresh times
+        still = client.post(f"/api/runs/{run['id']}/resume", headers=headers)
+        assert still.status_code == 409 and "Still not available" in still.json()["detail"]
+        assert client.get(f"/api/runs/{run['id']}", headers=headers).json()["status"] == "paused"
+
+        OUTAGE.update(after=None, validate=False)  # the models are back
+        resumed = client.post(f"/api/runs/{run['id']}/resume", headers=headers)
+        assert resumed.status_code == 200, resumed.text
+        assert client.post(f"/api/runs/{run['id']}/resume", headers=headers).status_code == 409  # not twice
+        done = _wait(client, headers, run["id"])
+        assert done["status"] == "completed" and done["overall_status"] == "PASSED" and done["pause"] is None, done
+        messages = [e["message"] for e in client.get(f"/api/runs/{run['id']}/events", headers=headers).json()]
+        assert any(m.startswith("Paused:") for m in messages)
+        assert any(m.startswith("resumed at migration") for m in messages)
+        assert any("reused" in m and "saved before the pause" in m for m in messages)  # no second payment
+        assert not job.exists()  # stored in the database, folder removed
+
+        # Stop a paused run instead: partial results are kept.
+        run2 = start_paused(pid)
+        assert run2["status"] == "paused"
+        assert client.post(f"/api/runs/{run2['id']}/stop", headers=headers).status_code == 200
+        stopped = _wait(client, headers, run2["id"])
+        assert stopped["status"] == "failed" and stopped["overall_status"] == "FAILED"
+        assert any("Stopped by the user" in e for e in stopped["errors"])
+        assert client.get(f"/api/runs/{run2['id']}/report", headers=headers).status_code == 200
+
+        # Deleting a project removes the saved state of its paused run.
+        pid3 = project("Paused then deleted")
+        run3 = start_paused(pid3)
+        assert run3["status"] == "paused" and (settings.jobs_dir / run3["id"]).is_dir()
+        assert client.delete(f"/api/projects/{pid3}", headers=headers).status_code == 204
+        assert not (settings.jobs_dir / run3["id"]).exists()
+    finally:
+        OUTAGE.update(after=None, count=0, validate=False)
+
+
+def test_model_catalog_is_managed_by_the_admin_api_only(harness) -> None:
+    client, _, _ = harness
+    headers = _register(client, "catalog@example.com")
+    listed = client.get("/api/settings/model-catalog", headers=headers).json()
+    assert {"claude-opus-5-5", "gpt-4.1", "gemini-2.5-pro"} <= {m["model"] for m in listed}
+
+    # No token, a wrong token, or a user's login token: refused.
+    body = {"provider": "anthropic", "model": "claude-fable-5-2", "label": "Claude Fable 5.2"}
+    assert client.post("/api/admin/model-catalog", json=body).status_code == 401
+    assert client.post("/api/admin/model-catalog", headers={"X-Admin-Token": "wrong"}, json=body).status_code == 401
+    assert client.post("/api/admin/model-catalog", headers=headers, json=body).status_code == 401
+
+    entry = client.post("/api/admin/model-catalog", headers=ADMIN, json=body).json()
+    assert client.post("/api/admin/model-catalog", headers=ADMIN, json=body).status_code == 409
+    claude = {"name": "Fable", "provider": "anthropic", "model": "claude-fable-5-2", "api_key": "sk-ant-test-0000111122"}
+    mine = client.post("/api/settings/models", headers=headers, json=claude)
+    assert mine.status_code == 201, mine.text
+
+    # Retired: hidden from users and cannot be added again, but the existing entry still saves.
+    retired = client.patch(f"/api/admin/model-catalog/{entry['id']}", headers=ADMIN, json={"is_active": False}).json()
+    assert retired["is_active"] is False
+    assert "claude-fable-5-2" not in {m["model"] for m in client.get("/api/settings/model-catalog", headers=headers).json()}
+    assert client.post("/api/settings/models", headers=headers, json={**claude, "name": "Again"}).status_code == 422
+    assert client.put(f"/api/settings/models/{mine.json()['id']}", headers=headers,
+                      json={**claude, "name": "Fable renamed"}).status_code == 200
+    assert any(m["model"] == "claude-fable-5-2" and not m["is_active"]
+               for m in client.get("/api/admin/model-catalog", headers=ADMIN).json())
+    assert client.delete(f"/api/admin/model-catalog/{entry['id']}", headers=ADMIN).status_code == 204

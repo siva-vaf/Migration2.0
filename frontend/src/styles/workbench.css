@@ -1804,3 +1804,116 @@ input[type="range"] {
 .arch-canvas {
   transform-origin: 0 0;
 }
+
+/* paused run */
+.paused {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 7%, var(--surface));
+}
+.paused-head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.paused-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+.paused-head h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 4px;
+  font-size: 15.5px;
+  font-weight: 650;
+}
+.paused-phase {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.paused-head p {
+  margin: 0;
+  font-size: 13.5px;
+}
+.paused-models {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.paused-models li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.paused-model {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+.paused-model .mono {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.paused-when {
+  color: var(--warn);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.paused-reason {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.paused-note {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.paused-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+.paused-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.paused-actions .muted {
+  margin-right: auto;
+}
+@media (max-width: 640px) {
+  .paused-models li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .paused-when {
+    white-space: normal;
+  }
+}

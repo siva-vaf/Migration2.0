@@ -95,6 +95,10 @@ class JobPaths:
     def state(self) -> Path: return self.root / "state.json"
     @property
     def events(self) -> Path: return self.root / "events.jsonl"
+    @property
+    def checkpoint(self) -> Path: return self.root / "checkpoint.json"  # LangGraph checkpoint (pause/resume)
+    @property
+    def journal(self) -> Path: return self.root / "llm_journal.jsonl"  # answers of the running node
 
 
 class JobStore:

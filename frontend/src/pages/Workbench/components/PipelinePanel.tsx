@@ -10,8 +10,17 @@ import { summarizeError } from "../errorSummary";
 import { isRunActive } from "../workbenchPresentation";
 import AgentTeam from "./AgentTeam";
 import MissingToolsNotice from "./MissingToolsNotice";
+import PausedNotice from "./PausedNotice";
 
-export default function PipelinePanel({ run, events }: { run: Run; events: RunEvent[] }) {
+export default function PipelinePanel({
+  run,
+  events,
+  onRunChange,
+}: {
+  run: Run;
+  events: RunEvent[];
+  onRunChange: (run: Run) => void;
+}) {
   const active = isRunActive(run);
   const { showToast } = useToast();
   const [missingTools, setMissingTools] = useState<string[]>([]);
@@ -36,6 +45,8 @@ export default function PipelinePanel({ run, events }: { run: Run; events: RunEv
         tools={missingTools}
         onDownload={() => runsApi.download(run.id).catch((e: Error) => showToast(e.message, "error"))}
       />
+
+      {run.status === "paused" && <PausedNotice run={run} onChange={onRunChange} />}
 
       <Card>
         <JobProgressStepper phase={run.phase} progress={run.progress} />
@@ -63,7 +74,7 @@ export default function PipelinePanel({ run, events }: { run: Run; events: RunEv
         </div>
         <div className="mini-stat">
           <span className="mini-stat-label">Finished</span>
-          <span>{run.finished_at ? formatDateTime(run.finished_at) : active ? "running…" : "–"}</span>
+          <span>{run.finished_at ? formatDateTime(run.finished_at) : run.status === "paused" ? "paused" : active ? "running…" : "–"}</span>
         </div>
         <div className="mini-stat">
           <span className="mini-stat-label">Tokens</span>

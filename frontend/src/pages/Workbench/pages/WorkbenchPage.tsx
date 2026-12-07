@@ -363,7 +363,7 @@ export default function WorkbenchPage() {
 
       {tab === "pipeline" &&
         (run ? (
-          <PipelinePanel run={run} events={events} />
+          <PipelinePanel run={run} events={events} onRunChange={setRun} />
         ) : runs.length ? (
           <LoadingState />
         ) : (

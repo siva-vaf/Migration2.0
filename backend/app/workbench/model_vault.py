@@ -7,10 +7,43 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.db.models import ModelConfiguration, ModelRoles, User
+from app.db.models import ModelCatalogEntry, ModelConfiguration, ModelRoles, User
 from app.llm.openai_compat import api_base, check_base_url
 from app.llm.spec import PROVIDERS, ModelSpec
 from app.workbench.security import KeyVault
+
+
+def catalog(session: Session, *, include_inactive: bool = False) -> list[ModelCatalogEntry]:
+    """The master model list, in display order."""
+    query = select(ModelCatalogEntry).order_by(ModelCatalogEntry.provider, ModelCatalogEntry.sort_order,
+                                               ModelCatalogEntry.label)
+    if not include_inactive:
+        query = query.where(ModelCatalogEntry.is_active.is_(True))
+    return list(session.scalars(query))
+
+
+def require_listed(session: Session, provider: str, model: str, current: ModelConfiguration | None = None) -> None:
+    """Users may only choose models from the catalog. An entry they already have stays valid while
+    its provider and model do not change, even if the catalog entry was retired since."""
+    if current is not None and (current.provider, current.model) == (provider, model):
+        return
+    listed = session.scalar(select(ModelCatalogEntry.id).where(
+        ModelCatalogEntry.provider == provider, ModelCatalogEntry.model == model, ModelCatalogEntry.is_active.is_(True)))
+    if listed is None:
+        raise HTTPException(422, f'"{model}" is not in the model list for {PROVIDERS[provider]["label"]}; '
+                                 "choose one of the listed models")
+
+
+def add_preset_to_catalog(session: Session, settings: Settings) -> None:
+    """The server's own model (VLLM_MODEL) is always in the list, so users can pick it."""
+    model = settings.vllm_model.strip()
+    if not settings.vllm_base_url or not model:
+        return
+    exists = session.scalar(select(ModelCatalogEntry.id).where(
+        ModelCatalogEntry.provider == "openai_compatible", ModelCatalogEntry.model == model))
+    if exists is None:
+        session.add(ModelCatalogEntry(provider="openai_compatible", model=model, label=model,
+                                      description="Served by this app's model server", sort_order=10))
 
 
 def entries(session: Session, user: User) -> list[ModelConfiguration]:

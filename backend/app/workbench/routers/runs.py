@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.db.models import FileChange, Project, Run, RunArtifact, RunEvent, RunIteration, RunReport, TestResult, User
 from app.tools.architecture_map import build_graph, language_of
-from app.workbench.context import current_user, get_session
+from app.workbench.context import Workbench, current_user, get_session, get_workbench
+from app.workbench.launcher import resume_run, stop_run
 from app.workbench.schemas import (
     FileChangeOut,
     FileDiffOut,
@@ -32,6 +33,20 @@ def _run(session: Session, user: User, run_id: str) -> Run:
 @router.get("/{run_id}", response_model=RunOut)
 def get_run(run_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> RunOut:
     return RunOut.model_validate(_run(session, user, run_id))
+
+
+@router.post("/{run_id}/resume", response_model=RunOut)
+async def resume(run_id: str, user: User = Depends(current_user), wb: Workbench = Depends(get_workbench),
+                 session: Session = Depends(get_session)) -> RunOut:
+    """Continue a paused run from where it stopped, with the current primary and fallback model."""
+    return RunOut.model_validate(await resume_run(wb, session, user, _run(session, user, run_id)))
+
+
+@router.post("/{run_id}/stop", response_model=RunOut)
+def stop(run_id: str, user: User = Depends(current_user), wb: Workbench = Depends(get_workbench),
+         session: Session = Depends(get_session)) -> RunOut:
+    """End a paused run and keep its partial results."""
+    return RunOut.model_validate(stop_run(wb, session, _run(session, user, run_id)))
 
 
 @router.get("/{run_id}/events", response_model=list[RunEventOut])

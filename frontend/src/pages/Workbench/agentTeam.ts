@@ -124,6 +124,7 @@ function nodeStatus(steps: AgentStep[], run: Run): AgentStatus {
   if (!last) return active ? "waiting" : "skipped";
   if (last.failed) return "failed";
   if (!last.finishedAt) {
+    if (run.status === "paused") return "waiting"; // runs again from its start on resume
     if (active) return steps.length > 1 ? "reworking" : "working";
     return run.status === "failed" ? "failed" : "completed";
   }

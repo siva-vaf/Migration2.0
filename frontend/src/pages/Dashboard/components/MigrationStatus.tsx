@@ -1,5 +1,6 @@
 import Icon, { type IconName } from "../../../components/ui/Icon";
 import { classNames } from "../../../utils/classNames";
+import { formatTimeOfDay } from "../../../utils/formatters";
 import { humanize } from "../../Migrations/migrationPresentation";
 import type { RunSummary } from "../../Projects/types/projectTypes";
 
@@ -14,6 +15,13 @@ interface StatusView {
 export function statusOf(run: RunSummary | null): StatusView {
   if (!run) return { tone: "neutral", icon: "circle", label: "Not run" };
   if (run.status === "queued") return { tone: "info", icon: "clock", label: "Queued" };
+  if (run.status === "paused")
+    return {
+      tone: "warn",
+      icon: "clock",
+      label: "Paused",
+      detail: run.pause?.available_at ? `model back ${formatTimeOfDay(run.pause.available_at)}` : "waiting for resume",
+    };
   if (run.status === "running")
     return { tone: "info", icon: "loader", label: "Running", detail: `${humanize(run.phase || "starting")} · ${run.progress}%` };
   if (run.overall_status === "PASSED") return { tone: "ok", icon: "checkCircle", label: "Passed" };

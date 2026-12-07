@@ -8,6 +8,11 @@ Flow::
     root_cause --(going in circles, once)--> remigrate -> build_and_test
     build_and_test / root_cause --(otherwise)--> quality_gate -> report_and_package -> END
     any node --(error)--> fail -> END
+
+Pause / resume: when every model is unavailable, a node raises ``ModelsUnavailable``. It is not
+turned into an error: it stops ``graph.invoke`` and the run is paused. The checkpointer holds the
+state after the last finished node; ``graph.invoke(None, config)`` later runs the unfinished node
+again and continues along the same edges (see ``app/jobs/runner.py``).
 """
 
 from __future__ import annotations
@@ -16,11 +21,13 @@ import logging
 import time
 from collections.abc import Callable
 
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
 from app.graph.nodes import Nodes
 from app.graph.state import JobContext, MigrationState
-from app.llm.base import LLMError
+from app.llm.base import LLMError, ModelsUnavailable
 from app.schemas import REPAIRABLE_CATEGORIES
 from app.security import redact
 
@@ -52,14 +59,21 @@ def _wrap(
 ) -> Callable[[MigrationState], dict]:
     """Status/event bookkeeping, error capture and a state checkpoint around each node."""
 
-    def run(state: MigrationState) -> dict:
+    def run(state: MigrationState, config: RunnableConfig) -> dict:
         if name != "fail" and state.get("error"):
             return {}
         ctx.store.update_status(ctx.job_id, status="running", phase=name)
+        journal = getattr(ctx.llm, "journal", None)
+        if journal is not None:
+            journal.begin(f"{(config.get('metadata') or {}).get('langgraph_step', '')}:{name}")
         ctx.event(name, "started")
         started = time.monotonic()
         try:
             update = dict(fn(state) or {})
+            if journal is not None and journal.replayed:
+                ctx.event(name, f"reused {journal.replayed} model answer(s) saved before the pause")
+        except ModelsUnavailable:
+            raise  # pause the run: no error, no state change; the node runs again on resume
         except (
             Exception
         ) as exc:  # noqa: BLE001 - every failure is routed to the fail node
@@ -83,8 +97,8 @@ def _next_or_fail(target: str) -> Callable[[MigrationState], str]:
     return lambda state: "fail" if state.get("error") else target
 
 
-def build_graph(ctx: JobContext):
-    """Compile the migration graph for one job."""
+def build_graph(ctx: JobContext, checkpointer: BaseCheckpointSaver | None = None):
+    """Compile the migration graph for one job (with a checkpointer, it can pause and resume)."""
     nodes = Nodes(ctx)
     graph = StateGraph(MigrationState)
     for name in ALL_NODES:
@@ -143,4 +157,4 @@ def build_graph(ctx: JobContext):
         {"fail": "fail", "end": END},
     )
     graph.add_edge("fail", END)
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)

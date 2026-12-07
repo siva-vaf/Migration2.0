@@ -17,6 +17,7 @@ from app.security import redact, registry
 from app.workbench import model_vault
 from app.workbench.context import Workbench, current_user, get_session, get_workbench
 from app.workbench.schemas import (
+    CatalogModelOut,
     ModelIn,
     ModelOut,
     ModelRolesIn,
@@ -56,7 +57,8 @@ def _entry(session: Session, user: User, model_id: uuid.UUID) -> ModelConfigurat
     return cfg
 
 
-def _apply(cfg: ModelConfiguration, body: ModelIn, wb: Workbench) -> None:
+def _apply(session: Session, cfg: ModelConfiguration, body: ModelIn, wb: Workbench) -> None:
+    model_vault.require_listed(session, body.provider, body.model, cfg if cfg.id else None)
     key = (body.api_key or "").strip()
     base_url, api_version = model_vault.normalize(body.provider, body.location, body.base_url, body.api_version, key,
                                                   cfg.api_key_encrypted is not None and cfg.provider == body.provider)
@@ -92,6 +94,12 @@ async def _check(spec: ModelSpec, wb: Workbench) -> ModelTestOut:
             registry.unregister(spec.api_key)
 
 
+@router.get("/model-catalog", response_model=list[CatalogModelOut])
+def model_catalog(user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[CatalogModelOut]:
+    """The models users can choose from (read-only; managed with the admin API)."""
+    return [CatalogModelOut.model_validate(m) for m in model_vault.catalog(session)]
+
+
 @router.get("/models", response_model=ModelVaultOut)
 def get_models(user: User = Depends(current_user), wb: Workbench = Depends(get_workbench),
                session: Session = Depends(get_session)) -> ModelVaultOut:
@@ -102,7 +110,7 @@ def get_models(user: User = Depends(current_user), wb: Workbench = Depends(get_w
 def add_model(body: ModelIn, user: User = Depends(current_user), wb: Workbench = Depends(get_workbench),
               session: Session = Depends(get_session)) -> ModelOut:
     cfg = ModelConfiguration(user_id=user.id)
-    _apply(cfg, body, wb)
+    _apply(session, cfg, body, wb)
     session.add(cfg)
     _flush(session)
     roles = model_vault.roles(session, user)
@@ -117,7 +125,7 @@ def add_model(body: ModelIn, user: User = Depends(current_user), wb: Workbench =
 def update_model(model_id: uuid.UUID, body: ModelIn, user: User = Depends(current_user),
                  wb: Workbench = Depends(get_workbench), session: Session = Depends(get_session)) -> ModelOut:
     cfg = _entry(session, user, model_id)
-    _apply(cfg, body, wb)
+    _apply(session, cfg, body, wb)
     _flush(session)
     session.refresh(cfg)
     roles = model_vault.roles(session, user)
@@ -167,6 +175,7 @@ async def test_draft(body: ModelTestIn, user: User = Depends(current_user), wb: 
                      session: Session = Depends(get_session)) -> ModelTestOut:
     """Test a model before it is saved (Test connection in the add / edit dialog)."""
     stored = _entry(session, user, body.id) if body.id else None
+    model_vault.require_listed(session, body.provider, body.model, stored)
     key = (body.api_key or "").strip()
     reuse = stored is not None and not key and stored.provider == body.provider
     base_url, api_version = model_vault.normalize(body.provider, body.location, body.base_url, body.api_version, key,

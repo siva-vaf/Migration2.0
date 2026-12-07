@@ -122,6 +122,17 @@ In every case the migrated code is kept and can be downloaded. Failed or Partial
 | Cloud | Azure OpenAI | endpoint, deployment name, API key, API version (default 2024-10-21) |
 | Your own server | OpenAI-compatible (vLLM, Ollama, LM Studio …) | server URL, model name; API key optional |
 
+**Model catalog (master list).** Users cannot type a model id: the Model field lists the active entries of `settings.model_catalog` for the chosen provider (`GET /api/settings/model-catalog`). Only the admin API changes the catalog; it needs the header `X-Admin-Token` equal to `ADMIN_API_TOKEN` in `backend/.env` (empty = admin API off):
+
+| Call | Does |
+| --- | --- |
+| `GET /api/admin/model-catalog` | every entry, retired ones included |
+| `POST /api/admin/model-catalog` | add `{provider, model, label, description, sort_order, is_active}` |
+| `PATCH /api/admin/model-catalog/{id}` | change label, description, order, or retire with `{"is_active": false}` |
+| `DELETE /api/admin/model-catalog/{id}` | remove for good |
+
+Retired or deleted entries disappear from the list, but models users already added keep working (they store the model id). `VLLM_MODEL` is added to the catalog at startup. For Azure the catalog lists deployment names.
+
 The server's own model server is set in `backend/.env` with `VLLM_BASE_URL`, `VLLM_API_KEY` and `VLLM_MODEL`. The add dialog pre-fills these for "Your own server", and an entry on that URL without its own key uses `VLLM_API_KEY`. Tables: `settings.model_configurations` (one row per entry) and `settings.model_roles` (primary_id, fallback_id per user).
 
 ```mermaid
@@ -134,6 +145,33 @@ flowchart LR
 - On a model error that outlasts the retries, the call is repeated on the fallback model, and **the rest of the run stays on the fallback** (no switching back and forth).
 - Invalid model output (bad JSON) and the token budget never trigger a switch.
 - Needs a configured fallback model and "Fall back automatically" switched on when the run starts. Starting a run on the fallback slot makes the primary its backup.
+
+### When every model is out: pause and resume
+
+```mermaid
+flowchart LR
+    N[Node running] -- "primary and fallback unavailable" --> P[Run paused<br/>checkpoint kept]
+    P -- "Resume (models checked first)" --> N2[Same node again<br/>saved answers reused] --> C[Rest of the graph]
+    P -- "Stop" --> F[fail node<br/>partial report + ZIP]
+```
+
+- **Pauses on:** quota or rate limit, provider outage (5xx), timeout, network failure, or a rejected key, when it hits the primary and the fallback (or the only model). Other model errors (bad request, invalid JSON, token budget) keep their old behaviour.
+- **Shown on the Pipeline tab:** the step it stopped at, each model's reason and the time the provider said it is back (Gemini's `retryDelay`, an HTTP `Retry-After`), counting down. Dashboard: "Paused · model back 3:45 PM". A paused run blocks a new run of the project.
+- **Resume** checks the user's *current* primary and fallback model first (still out: the run stays paused, times refreshed). Then LangGraph continues from the checkpoint: the unfinished node runs again, and the model answers it already received before the pause are taken from the answer journal instead of asking (and paying) again.
+- **Stop** ends the run through the `fail` node: partial report and ZIP, status Failed.
+- **Server restart:** a run that was in progress becomes paused ("the server restarted") and can be resumed.
+
+**Where the run's memory lives**
+
+| What | Where | Lifetime |
+| --- | --- | --- |
+| Graph state (all agent results so far) + which node is next | `data/jobs/<run>/checkpoint.json` (LangGraph checkpoint, only the latest one kept) | until the run finishes or is stopped |
+| Model answers of the node that was running | `data/jobs/<run>/llm_journal.jsonl` (cleared when the next node starts) | same |
+| Workspace: source, migrated code, venvs, snapshots of the best iteration | `data/jobs/<run>/work/` | same |
+| Status, pause reason, model return times | `status.json` and `migration.runs.status / pause` | always |
+| API keys | never written to the run; decrypted again from `settings.model_configurations` on resume | memory only |
+
+When the run finishes, the results move to the database and the job folder (checkpoint, journal, workspace) is deleted. Deleting a project also deletes the folder of its paused run.
 
 ---
 

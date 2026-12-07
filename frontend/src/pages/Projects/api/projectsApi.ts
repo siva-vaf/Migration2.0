@@ -44,6 +44,10 @@ export const projectsApi = {
 
 export const runsApi = {
   get: (id: string) => backendHttpClient.get<Run>(`${R}/${id}`),
+  /** Continue a paused run from where it stopped, with the current primary and fallback model. */
+  resume: (id: string) => backendHttpClient.post<Run>(`${R}/${id}/resume`),
+  /** End a paused run and keep its partial results. */
+  stop: (id: string) => backendHttpClient.post<Run>(`${R}/${id}/stop`),
   events: (id: string, after: number) => backendHttpClient.get<RunEvent[]>(`${R}/${id}/events?after=${after}`),
   report: (id: string) => backendHttpClient.get<RunReport>(`${R}/${id}/report`),
   document: (id: string, name: string) => backendHttpClient.getText(`${R}/${id}/documents/${encodeURIComponent(name)}`),

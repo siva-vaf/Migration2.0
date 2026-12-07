@@ -1,5 +1,6 @@
 import { backendHttpClient } from "../../../lib/backendHttpClient";
 import type {
+  CatalogModel,
   ModelDraft,
   ModelEntry,
   ModelRoles,
@@ -19,6 +20,8 @@ export function slotsOf(vault: ModelVault): ModelSlots {
 
 export const settingsApi = {
   models: () => backendHttpClient.get<ModelVault>(`${BASE}/models`),
+  /** The models users can choose from (read-only). */
+  catalog: () => backendHttpClient.get<CatalogModel[]>(`${BASE}/model-catalog`),
   /** Primary and fallback model, for starting a run. */
   runSlots: async () => slotsOf(await backendHttpClient.get<ModelVault>(`${BASE}/models`)),
   addModel: (body: ModelDraft) => backendHttpClient.post<ModelEntry>(`${BASE}/models`, body),

@@ -20,7 +20,7 @@ from app.db.models import Project, ProjectAsset, Run, User
 from app.tools.architecture_map import build_graph, language_of
 from app.tools.pdf_text import InvalidPdfError, validate_pdf
 from app.workbench.context import Workbench, current_user, get_session, get_workbench
-from app.workbench.launcher import ACTIVE, start_run
+from app.workbench.launcher import ACTIVE, BUSY, discard_paused, start_run
 from app.workbench.project_files import remove_project_files, save_project_files
 from app.workbench.schemas import (
     AssetOut,
@@ -93,10 +93,10 @@ def stats(user: User = Depends(current_user), session: Session = Depends(get_ses
     rows = session.execute(select(Run.status, Run.overall_status, func.count()).join(Project)
                            .where(Project.owner_id == user.id).group_by(Run.status, Run.overall_status)).all()
     total = sum(n for *_, n in rows)
-    running = sum(n for status, _, n in rows if status in ACTIVE)
+    running = sum(n for status, _, n in rows if status in BUSY)  # paused runs are not finished
     by_outcome = {}
     for status, outcome, n in rows:
-        if status not in ACTIVE:
+        if status not in BUSY:
             by_outcome[outcome or "FAILED"] = by_outcome.get(outcome or "FAILED", 0) + n
     return DashboardStatsOut(projects=projects, runs=total, running=running, passed=by_outcome.get("PASSED", 0),
                              partially_verified=by_outcome.get("PARTIALLY_VERIFIED", 0),
@@ -178,9 +178,11 @@ def delete_project(project_id: uuid.UUID, user: User = Depends(current_user),
     project = _project(session, user, project_id)
     if session.scalar(select(Run.id).where(Run.project_id == project.id, Run.status.in_(ACTIVE))):
         raise HTTPException(409, "wait for the running migration to finish before deleting the project")
+    paused = list(session.scalars(select(Run.id).where(Run.project_id == project.id, Run.status == "paused")))
     session.delete(project)
     session.flush()
     remove_project_files(wb.settings.projects_dir, project_id)
+    discard_paused(wb, paused)  # their saved state (checkpoint, workspace) is no longer needed
 
 
 @router.get("/{project_id}/source-files", response_model=list[SourceFileOut])

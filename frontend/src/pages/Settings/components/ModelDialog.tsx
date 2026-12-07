@@ -6,6 +6,7 @@ import { cloudProviders, providerOption } from "../../../config/aiModelSourceOpt
 import { classNames } from "../../../utils/classNames";
 import { settingsApi } from "../api/settingsApi";
 import type {
+  CatalogModel,
   ModelDraft,
   ModelEntry,
   ModelLocation,
@@ -13,11 +14,9 @@ import type {
   ProviderId,
   SelfHostedPreset,
 } from "../types/settingsTypes";
-import ModelCombobox from "./ModelCombobox";
 import ProviderSelect from "./ProviderSelect";
 import SecureApiKeyInput from "./SecureApiKeyInput";
 
-const MODEL_RE = /^[A-Za-z0-9._\-/:]{1,120}$/; // backend MODEL_NAME
 const MAX_KEY_LENGTH = 512; // backend ModelIn.api_key
 const MAX_NAME_LENGTH = 80;
 
@@ -31,12 +30,14 @@ function sameUrl(a: string, b: string) {
 /**
  * Add a model to the vault, or edit one: where it runs (cloud provider or the user's own
  * OpenAI-compatible server), provider, model, URL / API version where needed, key and a name.
- * "Test connection" checks the fields before they are saved.
+ * Models come from the catalog (master list in the database, managed by the admin API): users pick
+ * one and cannot type their own. "Test connection" checks the fields before they are saved.
  */
 export default function ModelDialog({
   open,
   entry,
   preset,
+  catalog,
   takenNames,
   onClose,
   onSaved,
@@ -45,6 +46,8 @@ export default function ModelDialog({
   /** The entry to edit, or null to add one. */
   entry: ModelEntry | null;
   preset: SelfHostedPreset | null;
+  /** Active catalog models (all providers). */
+  catalog: CatalogModel[];
   /** Names already used by the user's other entries. */
   takenNames: string[];
   onClose: () => void;
@@ -63,6 +66,10 @@ export default function ModelDialog({
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
   const [test, setTest] = useState<ModelTestResult | null>(null);
 
+  const listed = (p: ProviderId) => catalog.filter((m) => m.provider === p);
+  const firstModel = (p: ProviderId, prefer?: string) =>
+    (prefer && listed(p).some((m) => m.model === prefer) ? prefer : listed(p)[0]?.model) ?? "";
+
   // Fill the form each time the dialog opens.
   useEffect(() => {
     if (!open) return;
@@ -77,7 +84,7 @@ export default function ModelDialog({
     } else {
       setLocation("cloud");
       setProvider("anthropic");
-      setModel(providerOption("anthropic").models[0]?.id ?? "");
+      setModel(firstModel("anthropic"));
       setBaseUrl("");
       setApiVersion("");
       setName("");
@@ -94,7 +101,12 @@ export default function ModelDialog({
   // The stored key is kept only while the provider stays the same (the server clears it otherwise).
   const keptKey = entry && entry.provider === provider ? entry.api_key_hint || null : null;
   const serverKey = selfHosted && !!preset?.has_key && sameUrl(baseUrl, preset.base_url);
-  const suggestedName = model.trim();
+  // The entry's current model stays selectable even if it was retired from the catalog since.
+  const options: { model: string; label: string; description: string }[] = [...listed(provider)];
+  if (entry && entry.provider === provider && entry.model && !options.some((m) => m.model === entry.model))
+    options.unshift({ model: entry.model, label: entry.model, description: "no longer listed" });
+  const chosen = options.find((m) => m.model === model);
+  const suggestedName = chosen?.label ?? model.trim();
   const shownName = nameEdited ? name : suggestedName;
 
   const chooseLocation = (next: ModelLocation) => {
@@ -105,18 +117,18 @@ export default function ModelDialog({
     if (next === "self_hosted") {
       setProvider("openai_compatible");
       setBaseUrl(preset?.base_url ?? "");
-      setModel(preset?.model ?? "");
+      setModel(firstModel("openai_compatible", preset?.model));
     } else {
       setProvider("anthropic");
       setBaseUrl("");
-      setModel(providerOption("anthropic").models[0]?.id ?? "");
+      setModel(firstModel("anthropic"));
     }
   };
 
   const chooseProvider = (next: ProviderId) => {
     if (next === provider) return;
     setProvider(next);
-    setModel(providerOption(next).models[0]?.id ?? "");
+    setModel(firstModel(next));
     setBaseUrl("");
     setApiVersion("");
     setTest(null);
@@ -141,10 +153,10 @@ export default function ModelDialog({
 
   const check = (forSave: boolean): boolean => {
     const found: Errors = {};
-    if (!MODEL_RE.test(model.trim()))
-      found.model = model.trim()
-        ? "Use letters, digits and . _ - / : only."
-        : `Enter the ${option.modelLabel.toLowerCase()}.`;
+    if (!model || !options.some((m) => m.model === model))
+      found.model = options.length
+        ? `Choose the ${option.modelLabel.toLowerCase()}.`
+        : `No ${option.modelLabel.toLowerCase()} is listed for ${option.label} yet. Ask your administrator to add one.`;
     if (option.needsUrl) {
       const url = baseUrl.trim();
       if (!url)
@@ -285,28 +297,30 @@ export default function ModelDialog({
             </label>
           )}
 
-          <ModelCombobox
-            value={model}
-            onChange={edit(setModel, "model")}
-            options={
-              selfHosted && preset?.model
-                ? [{ id: preset.model, label: "Served by your model server", hint: "VLLM_MODEL" }]
-                : option.models
-            }
-            error={errors.model}
-            disabled={busy !== null}
-            label={option.modelLabel}
-            placeholder={
-              provider === "azure_openai" ? "e.g. gpt-4o-migration" : selfHosted ? "e.g. Qwen2.5-32B-Instruct-AWQ" : "e.g. " + (option.models[0]?.id ?? "")
-            }
-            hint={
-              provider === "azure_openai"
-                ? "The deployment name you chose in Azure AI Foundry."
-                : selfHosted
-                  ? "The model name the server serves (its /v1/models list)."
-                  : "Pick a suggestion or enter any model id."
-            }
-          />
+          <label className={classNames("field", errors.model && "field-invalid")}>
+            <span className="field-label">{option.modelLabel}</span>
+            <select
+              value={chosen ? model : ""}
+              disabled={busy !== null || options.length === 0}
+              aria-invalid={errors.model ? true : undefined}
+              onChange={(e) => edit(setModel, "model")(e.target.value)}
+            >
+              {options.length === 0 && <option value="">No models listed</option>}
+              {!chosen && options.length > 0 && <option value="">Choose a model</option>}
+              {options.map((m) => (
+                <option key={m.model} value={m.model}>
+                  {m.label}
+                  {m.label !== m.model ? ` (${m.model})` : ""}
+                </option>
+              ))}
+            </select>
+            <span className={errors.model ? "field-error" : "field-hint"} role={errors.model ? "alert" : undefined}>
+              {errors.model ??
+                (options.length === 0
+                  ? `No ${option.modelLabel.toLowerCase()} is listed for ${option.label} yet. Ask your administrator to add one.`
+                  : chosen?.description || "Models are managed by your administrator.")}
+            </span>
+          </label>
 
           {provider === "azure_openai" && (
             <label className={classNames("field", errors.version && "field-invalid")}>

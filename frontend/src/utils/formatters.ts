@@ -40,3 +40,22 @@ export function formatRelative(iso?: string | null, now = Date.now()): string {
   if (s < 7 * 86_400) return `${Math.floor(s / 86_400)} d ago`;
   return new Date(iso).toLocaleDateString();
 }
+
+/** "3:45 PM" today, otherwise "12/8/2026, 3:45 PM". */
+export function formatTimeOfDay(iso?: string | null, now = Date.now()): string {
+  if (!iso) return "–";
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "–";
+  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString()}, ${time}`;
+}
+
+/** Time left until `iso`: "1 h 4 min", "12 min", "less than a minute", or "" once it has passed. */
+export function formatTimeLeft(iso?: string | null, now = Date.now()): string {
+  if (!iso) return "";
+  const s = Math.round((new Date(iso).getTime() - now) / 1000);
+  if (!(s > 0)) return "";
+  if (s < 60) return "less than a minute";
+  if (s < 3600) return `${Math.ceil(s / 60)} min`;
+  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
