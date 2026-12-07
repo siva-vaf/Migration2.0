@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -25,7 +26,7 @@ from app.graph.nodes import remove_tree
 from app.graph.state import JobContext, JobInputs
 from app.jobs.store import new_job_id
 from app.graph.checkpoint import has_checkpoint
-from app.llm.base import PAUSING_ERRORS, LLMClient, LLMError, NoModelClient
+from app.llm.base import PAUSING_ERRORS, LLMClient, LLMError, NoModelClient, model_status
 from app.llm.fallback import FallbackLLMClient
 from app.security import redact, registry
 from app.tools.zip_safe import is_zip_file
@@ -35,6 +36,7 @@ from app.workbench.persist import persist_run_results
 logger = logging.getLogger(__name__)
 ACTIVE = ("queued", "running")
 BUSY = (*ACTIVE, "paused")  # a project has at most one run that is not finished
+PAUSED_CHECK_INTERVAL = timedelta(minutes=15)  # how often a paused run's models are asked again
 
 
 def after_run(wb: Workbench, run_id: str) -> None:
@@ -199,6 +201,68 @@ def _claim(wb: Workbench, session: Session, run: Run) -> None:
     wb.store.update_status(run.id, status="queued")
 
 
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _record_pause(wb: Workbench, session: Session, run: Run, **changes: object) -> None:
+    run.pause = {**(run.pause or {}), **changes, "checked_at": _now_iso()}
+    wb.store.update_status(run.id, pause=run.pause)
+    session.commit()
+
+
+def _record_unavailable(wb: Workbench, session: Session, run: Run, models: Models, exc: LLMError) -> None:
+    """Store why each model is out and when it is expected back, as the pause screen shows it."""
+    status = [{**m, "reason": redact(m["reason"], *models.secrets)} for m in models.llm.unavailable_models(exc)]
+    times = sorted(m["available_at"] for m in status if m.get("available_at"))
+    _record_pause(wb, session, run, models=status, available_at=times[0] if times else None)
+
+
+async def check_paused_models(wb: Workbench, session: Session, user: User, run: Run) -> Run:
+    """Ask the run's models again whether they answer, and store the result on the paused run.
+
+    At most once per ``PAUSED_CHECK_INTERVAL`` per run (several open tabs share one check), so the
+    pause screen stays current without spending the provider's quota. The run stays paused either way.
+    """
+    if run.status != "paused" or (run.pause or {}).get("kind") != "models":
+        return run
+    last =(run.pause or {}).get("checked_at") or (run.pause or {}).get("paused_at")
+    try:
+        if last and datetime.now(timezone.utc) - datetime.fromisoformat(last) < PAUSED_CHECK_INTERVAL - timedelta(minutes=1):
+            # (a minute of slack: the page's 15-minute timer must not just miss the window)
+            return run
+    except ValueError:
+        pass
+    try:
+        models = _models(wb, session, user, "primary", use_fallback=True)
+    except HTTPException:  # no model chosen in Settings: nothing to check
+        return run
+    for secret in models.secrets:
+        registry.register(secret)
+    try:
+        await run_in_threadpool(models.llm.validate_credentials)
+    except PAUSING_ERRORS as exc:
+        _record_unavailable(wb, session, run, models, exc)
+    except LLMError:
+        _record_pause(wb, session, run)
+    else:
+        now = _now_iso()
+        ready = {"reason": "Answered the last check: ready to resume.", "available_at": now}
+        primary_error = getattr(models.llm, "primary_error", None)  # the fallback client answered instead
+        if primary_error is None:
+            back = [{"role": "primary", "model": models.primary, **ready}]
+        else:
+            out = model_status("primary", models.primary, primary_error)
+            back = [{**out, "reason": redact(out["reason"], *models.secrets)},
+                    {"role": "fallback", "model": models.fallback, **ready}]
+        _record_pause(wb, session, run, models=back, available_at=now)
+    finally:
+        for secret in models.secrets:
+            registry.unregister(secret)
+    session.refresh(run)
+    return run
+
+
 async def resume_run(wb: Workbench, session: Session, user: User, run: Run) -> Run:
     """Continue a paused run from its checkpoint with the user's current primary (+ fallback) model.
 
@@ -216,12 +280,7 @@ async def resume_run(wb: Workbench, session: Session, user: User, run: Run) -> R
         except LLMError as exc:
             detail = redact(str(exc), *models.secrets)
             if isinstance(exc, PAUSING_ERRORS):
-                status = [{**m, "reason": redact(m["reason"], *models.secrets)}
-                          for m in models.llm.unavailable_models(exc)]
-                times = sorted(m["available_at"] for m in status if m.get("available_at"))
-                run.pause = {**(run.pause or {}), "models": status, "available_at": times[0] if times else None}
-                wb.store.update_status(run.id, pause=run.pause)
-                session.commit()
+                _record_unavailable(wb, session, run, models, exc)
             raise HTTPException(409, f"Still not available, so the run stays paused. {detail}") from None
         _claim(wb, session, run)
         run.primary_model, run.fallback_model = models.primary, models.fallback

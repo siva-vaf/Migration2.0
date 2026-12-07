@@ -9,6 +9,8 @@ import { humanize } from "../../Migrations/migrationPresentation";
 import { runsApi } from "../../Projects/api/projectsApi";
 import type { Run } from "../../Projects/types/projectTypes";
 
+const CHECK_EVERY_MS = 15 * 60_000;
+
 /** Re-render every 30 s so "back in …" counts down. */
 function useNow(): number {
   const [now, setNow] = useState(Date.now());
@@ -20,9 +22,10 @@ function useNow(): number {
 }
 
 /**
- * A paused run: why, when each model is expected back, and Resume / Stop.
- * Resume continues from the step that did not finish (LangGraph checkpoint), with the primary and
- * fallback model chosen in Settings now. Stop ends the run and keeps the partial results.
+ * A paused run, as a compact bar: why, when a model is expected back (top-right corner), Resume / Stop.
+ * The per-model reasons are behind "Details". Resume continues from the step that did not finish
+ * (LangGraph checkpoint), with the primary and fallback model chosen in Settings now. Stop ends the run
+ * and keeps the partial results.
  */
 export default function PausedNotice({ run, onChange }: { run: Run; onChange: (run: Run) => void }) {
   const pause = run.pause;
@@ -31,6 +34,7 @@ export default function PausedNotice({ run, onChange }: { run: Run; onChange: (r
   const [busy, setBusy] = useState<"resume" | "stop" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [open, setOpen] = useState(false);
 
   const act = async (kind: "resume" | "stop") => {
     setBusy(kind);
@@ -49,78 +53,63 @@ export default function PausedNotice({ run, onChange }: { run: Run; onChange: (r
     }
   };
 
+  // Ask the models again now and every 15 minutes, so the times follow the provider, not the moment
+  // the run paused. The server answers from its last check if that is less than 15 minutes old.
+  const runId = run.id;
+  const paused = run.status === "paused" && pause?.kind === "models";
+  useEffect(() => {
+    if (!paused) return;
+    const check = () => runsApi.checkModels(runId).then(onChange).catch(() => undefined);
+    check();
+    const id = window.setInterval(check, CHECK_EVERY_MS);
+    return () => window.clearInterval(id);
+  }, [runId, paused]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const backAt = pause?.available_at ?? null;
   const left = formatTimeLeft(backAt, now);
   const restart = pause?.kind === "restart";
+  const models = pause?.models ?? [];
+
+  const when = restart
+    ? null
+    : backAt
+      ? left
+        ? `Back at ${formatTimeOfDay(backAt, now)} · in ${left}`
+        : "Available now"
+      : "Return time not given";
 
   return (
     <section className="paused" role="status" aria-labelledby="paused-title">
-      <div className="paused-head">
-        <span className="paused-icon" aria-hidden>
-          <Icon name="clock" size={20} />
-        </span>
-        <div>
-          <h3 id="paused-title">
+      <div className="paused-bar">
+        <Icon name="clock" size={16} />
+        <div className="paused-text">
+          <strong id="paused-title">
             {restart ? "Paused: the server restarted" : "Paused: no model is available"}
-            {pause?.phase && <span className="paused-phase">at {humanize(pause.phase)}</span>}
-          </h3>
-          <p>
+          </strong>
+          {pause?.phase && <span className="paused-phase">at {humanize(pause.phase)}</span>}
+          <span className="paused-sub">
             {restart
-              ? "The run was interrupted. Resume it to continue from the last finished step."
-              : backAt
-                ? left
-                  ? <>A model should be back at <strong>{formatTimeOfDay(backAt, now)}</strong> (in {left}).</>
-                  : <>A model should be available again now (since {formatTimeOfDay(backAt, now)}).</>
-                : "The providers did not say when the models are back. Try Resume later, or choose another model in Settings."}
-          </p>
+              ? "Resume continues from the last finished step."
+              : models.map((m) => `${m.role === "primary" ? "Primary" : "Fallback"} ${m.model}`).join(" · ")}
+          </span>
         </div>
+        {when && (
+          <span className={backAt && !left ? "paused-when ready" : "paused-when"} title={
+            pause?.checked_at ? `Models last checked at ${formatTimeOfDay(pause.checked_at, now)}; checked every 15 minutes` : undefined}>
+            {when}
+          </span>
+        )}
       </div>
 
-      {pause && pause.models.length > 0 && (
-        <ul className="paused-models">
-          {pause.models.map((m) => {
-            const mLeft = formatTimeLeft(m.available_at, now);
-            return (
-              <li key={`${m.role}-${m.model}`}>
-                <span className="paused-model">
-                  <strong>{m.role === "primary" ? "Primary" : "Fallback"}</strong>
-                  <span className="mono">{m.model}</span>
-                </span>
-                <span className="paused-when">
-                  {m.available_at
-                    ? mLeft
-                      ? `back at ${formatTimeOfDay(m.available_at, now)} · in ${mLeft}`
-                      : `should be back (since ${formatTimeOfDay(m.available_at, now)})`
-                    : "return time not given"}
-                </span>
-                <span className="paused-reason">{m.reason}</span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      <p className="paused-note">
-        <Icon name="info" size={13} />
-        <span>
-          Nothing is lost: the finished steps and the model answers of the unfinished step are saved. Resume uses your
-          current primary and fallback model from{" "}
-          <Link to={`${routePaths.settings}?tab=models`}>Settings → AI Models</Link>, so you can also switch to another
-          model and resume now. Paused since {formatDateTime(pause?.paused_at)}.
-        </span>
-      </p>
-
-      {error && (
-        <div className="mcard-alert" role="alert">
-          <Icon name="alertTriangle" size={15} />
-          <span>{error}</span>
-        </div>
-      )}
-
       <div className="paused-actions">
+        {(models.length > 0 || pause) && (
+          <button type="button" className="paused-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            {open ? "Hide details" : "Details"}
+          </button>
+        )}
         {confirmStop ? (
           <>
-            <span className="muted small">Stop the run and keep the partial results? It cannot be resumed afterwards.</span>
+            <span className="muted small">Stop and keep the partial results? It cannot be resumed afterwards.</span>
             <Button onClick={() => setConfirmStop(false)} disabled={busy !== null}>
               Keep paused
             </Button>
@@ -131,14 +120,55 @@ export default function PausedNotice({ run, onChange }: { run: Run; onChange: (r
         ) : (
           <>
             <Button variant="ghost" onClick={() => setConfirmStop(true)} disabled={busy !== null}>
-              Stop and keep partial results
+              Stop
             </Button>
             <Button variant="primary" icon="play" onClick={() => act("resume")} disabled={busy !== null}>
-              {busy === "resume" ? "Checking the models…" : "Resume"}
+              {busy === "resume" ? "Checking…" : "Resume"}
             </Button>
           </>
         )}
       </div>
+
+      {open && (
+        <div className="paused-details">
+          {models.length > 0 && (
+            <ul className="paused-models">
+              {models.map((m) => {
+                const mLeft = formatTimeLeft(m.available_at, now);
+                return (
+                  <li key={`${m.role}-${m.model}`}>
+                    <span className="paused-model">
+                      <strong>{m.role === "primary" ? "Primary" : "Fallback"}</strong>
+                      <span className="mono">{m.model}</span>
+                      <span className="paused-model-when">
+                        {m.available_at
+                          ? mLeft
+                            ? `back at ${formatTimeOfDay(m.available_at, now)} · in ${mLeft}`
+                            : "available"
+                          : "return time not given"}
+                      </span>
+                    </span>
+                    <span className="paused-reason">{m.reason}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <p className="paused-note">
+            Nothing is lost: finished steps and saved model answers are kept. Resume uses the models chosen in{" "}
+            <Link to={`${routePaths.settings}?tab=models`}>Settings → AI Models</Link>. Paused since{" "}
+            {formatDateTime(pause?.paused_at)}
+            {pause?.checked_at && <>; models last checked at {formatTimeOfDay(pause.checked_at, now)}, again every 15 minutes</>}.
+          </p>
+        </div>
+      )}
+
+      {error && (
+        <div className="mcard-alert" role="alert">
+          <Icon name="alertTriangle" size={15} />
+          <span>{error}</span>
+        </div>
+      )}
     </section>
   );
 }

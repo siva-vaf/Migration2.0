@@ -10,6 +10,7 @@ import io
 import time
 import uuid
 import zipfile
+from datetime import timedelta
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -347,6 +348,22 @@ def test_run_pauses_when_every_model_is_out_and_resumes_where_it_stopped(harness
         still = client.post(f"/api/runs/{run['id']}/resume", headers=headers)
         assert still.status_code == 409 and "Still not available" in still.json()["detail"]
         assert client.get(f"/api/runs/{run['id']}", headers=headers).json()["status"] == "paused"
+
+        # The pause screen asks the models again every 15 minutes; a recent check is not repeated.
+        checked = client.post(f"/api/runs/{run['id']}/check-models", headers=headers).json()
+        assert checked["status"] == "paused" and checked["pause"]["checked_at"]
+        assert all(m["available_at"] for m in checked["pause"]["models"])
+        from app.workbench import launcher
+        interval = launcher.PAUSED_CHECK_INTERVAL
+        launcher.PAUSED_CHECK_INTERVAL = timedelta(minutes=1)  # minus the slack: check every time
+        try:
+            OUTAGE["validate"] = False
+            ready = client.post(f"/api/runs/{run['id']}/check-models", headers=headers).json()
+            assert ready["status"] == "paused" and ready["pause"]["checked_at"] > checked["pause"]["checked_at"]
+            assert [m["role"] for m in ready["pause"]["models"]] == ["primary"]
+            assert "ready to resume" in ready["pause"]["models"][0]["reason"]
+        finally:
+            launcher.PAUSED_CHECK_INTERVAL = interval
 
         OUTAGE.update(after=None, validate=False)  # the models are back
         resumed = client.post(f"/api/runs/{run['id']}/resume", headers=headers)

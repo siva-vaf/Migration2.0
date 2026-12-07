@@ -25,6 +25,8 @@ export interface RunPause {
   message: string;
   phase: string;
   paused_at: string;
+  /** When the models were last asked again (every 15 minutes while paused). */
+  checked_at?: string | null;
   /** The earliest time a model is expected back, or null. */
   available_at: string | null;
   models: PausedModel[];
