@@ -31,7 +31,10 @@ import FileExplorer from "../components/FileExplorer";
 import PipelinePanel from "../components/PipelinePanel";
 import ResultsPanel from "../components/ResultsPanel";
 import StartRunModal from "../components/StartRunModal";
-import { isRunActive, runBadge } from "../workbenchPresentation";
+import { isRunActive, isRunWorking, runBadge } from "../workbenchPresentation";
+
+/** A paused run changes only when someone resumes or stops it: check now and then, not every few seconds. */
+const PAUSED_POLL_MS = 30_000;
 
 const TABS: { key: WorkbenchTab; label: string; icon: IconName }[] = [
   { key: "studio", label: "Studio", icon: "code" },
@@ -143,7 +146,7 @@ export default function WorkbenchPage() {
         useProjectsStore.getState().refresh();
       }
     },
-    environment.statusPollMs,
+    !run || isRunWorking(run) ? environment.statusPollMs : PAUSED_POLL_MS,
     !!runId && (!run || active)
   );
 
