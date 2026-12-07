@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Button from "../../../components/ui/Button";
 import { Alert, LoadingState } from "../../../components/ui/FeedbackStates";
 import { FileField } from "../../../components/ui/FormFields";
@@ -26,11 +26,15 @@ interface Props {
   connectError?: string | null;
   /** Called just before the browser leaves for GitHub, to keep what was typed. */
   onLeave: () => void;
+  /** The technical document field, shown next to the ZIP as before, or under the repository. */
+  pdfField: ReactNode;
+  /** The extra test files field: only with a repository (an uploaded ZIP already contains its tests). */
+  testsField: ReactNode;
 }
 
 /**
- * Step 1's codebase: upload a ZIP, or connect GitHub (OAuth) and pick a repository and branch.
- * The documents and extra tests are chosen separately and go with either source.
+ * Step 1's files: upload a ZIP (with the optional PDF next to it, as always), or connect GitHub (OAuth)
+ * and pick a repository and branch, with the optional PDF and extra test files below it.
  */
 export default function CodebaseSource(props: Props) {
   const { kind, onKind } = props;
@@ -63,17 +67,26 @@ export default function CodebaseSource(props: Props) {
       </div>
 
       {kind === "upload" ? (
-        <FileField
-          label="Project archive (.zip)"
-          accept=".zip,application/zip"
-          required
-          file={props.zip}
-          onChange={props.onZip}
-          error={props.error}
-          hint={`The source code, including its tests. Up to ${props.maxZipMb} MB.`}
-        />
+        <div className="grid-2">
+          <FileField
+            label="Project archive (.zip)"
+            accept=".zip,application/zip"
+            required
+            file={props.zip}
+            onChange={props.onZip}
+            error={props.error}
+            hint={`The source code, including its tests. Up to ${props.maxZipMb} MB.`}
+          />
+          {props.pdfField}
+        </div>
       ) : (
-        <GitHubPicker {...props} />
+        <>
+          <GitHubPicker {...props} />
+          <div className="grid-2">
+            {props.pdfField}
+            {props.testsField}
+          </div>
+        </>
       )}
     </div>
   );

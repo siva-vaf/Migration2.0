@@ -111,6 +111,8 @@ export default function NewProjectPage() {
     if (params.has("github") || params.has("github_error")) setParams({}, { replace: true });
   }, [returned.connected, params, setParams, showToast]);
 
+  // Extra tests go with a repository; an uploaded ZIP already contains its tests.
+  const extraTests = sourceKind === "github" ? tests : null;
   const source: Source | null =
     sourceKind === "upload"
       ? zip && { kind: "upload", file: zip }
@@ -133,7 +135,7 @@ export default function NewProjectPage() {
 
   const next = (e: FormEvent) => {
     e.preventDefault();
-    const found = validate(fields, source, sourceKind, pdf, tests);
+    const found = validate(fields, source, sourceKind, pdf, extraTests);
     setErrors(found);
     if (Object.keys(found).length === 0) setStep(2);
   };
@@ -144,7 +146,7 @@ export default function NewProjectPage() {
     setError(null);
     let projectId: string | null = null;
     try {
-      const project = await projectsApi.create(fields, source, pdf, tests);
+      const project = await projectsApi.create(fields, source, pdf, extraTests);
       projectId = project.id;
       useProjectsStore.getState().upsert(project);
       if (!startNow) {
@@ -239,8 +241,7 @@ export default function NewProjectPage() {
               </label>
             </div>
           </Card>
-          <Card title="Codebase source">
-            <p className="muted small card-intro">Upload an archive or import a repository. You can switch at any time.</p>
+          <Card title="Files">
             <CodebaseSource
               kind={sourceKind}
               onKind={chooseKind}
@@ -254,28 +255,27 @@ export default function NewProjectPage() {
               error={errors.source}
               connectError={returned.error}
               onLeave={() => sessionStorage.setItem(DRAFT_KEY, JSON.stringify(fields))}
+              pdfField={
+                <FileField
+                  label="Technical document (.pdf)"
+                  accept=".pdf,application/pdf"
+                  file={pdf}
+                  onChange={setPdf}
+                  error={errors.pdf}
+                  hint="Optional migration guidelines the agents follow."
+                />
+              }
+              testsField={
+                <FileField
+                  label="Extra test files (.zip)"
+                  accept=".zip,application/zip"
+                  file={tests}
+                  onChange={setTests}
+                  error={errors.tests}
+                  hint="Optional tests added to the repository's code at the same paths, e.g. tests/test_api.py."
+                />
+              }
             />
-          </Card>
-          <Card title="Documents & tests">
-            <p className="muted small card-intro">Optional, with either source.</p>
-            <div className="grid-2">
-              <FileField
-                label="Technical document (.pdf)"
-                accept=".pdf,application/pdf"
-                file={pdf}
-                onChange={setPdf}
-                error={errors.pdf}
-                hint="Migration guidelines the agents follow."
-              />
-              <FileField
-                label="Extra test files (.zip)"
-                accept=".zip,application/zip"
-                file={tests}
-                onChange={setTests}
-                error={errors.tests}
-                hint="Added to the code at the same paths, e.g. tests/test_api.py. A file with the same path replaces the code's."
-              />
-            </div>
           </Card>
           <div className="form-actions">
             <Button variant="primary" type="submit" icon="chevronRight">
@@ -306,8 +306,12 @@ export default function NewProjectPage() {
               </dd>
               <dt>Document</dt>
               <dd className="mono">{pdf?.name ?? "none"}</dd>
-              <dt>Extra tests</dt>
-              <dd className="mono">{tests?.name ?? "none"}</dd>
+              {source?.kind === "github" && (
+                <>
+                  <dt>Extra tests</dt>
+                  <dd className="mono">{extraTests?.name ?? "none"}</dd>
+                </>
+              )}
             </dl>
           </Card>
           <div className="form-actions spread">
