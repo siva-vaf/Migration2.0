@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { Alert } from "../../../components/ui/FeedbackStates";
 import { ThemeSwitch } from "../../../components/layout/ThemeSwitch";
 import Icon from "../../../components/ui/Icon";
 import TechIcon, { type TechName } from "../../../components/ui/TechIcon";
@@ -118,19 +119,42 @@ export default function AuthShell({ title, subtitle, children }: { title: string
   );
 }
 
-/** "Continue with GitHub", shown only when the server has GitHub OAuth configured. */
+const GITHUB_OFF = "GitHub sign-in is not set up on the server yet. Sign in with email, or ask your administrator " +
+  "to add the GitHub OAuth app to the backend's settings.";
+const SERVER_DOWN = "The server cannot be reached right now, so GitHub sign-in cannot start. Check that the backend " +
+  "is running, then try again.";
+
+/**
+ * "Continue with GitHub", always shown. The click asks the backend at that moment whether GitHub is set
+ * up: yes → off to GitHub; no, or the backend is not reachable → a message instead of a broken page.
+ */
 export function GithubButton() {
-  const [providers, setProviders] = useState<AuthProviders | null>(null);
-  useEffect(() => {
-    authApi.providers().then(setProviders).catch(() => setProviders(null));
-  }, []);
-  if (!providers?.github) return null;
+  const [problem, setProblem] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const start = async () => {
+    setChecking(true);
+    setProblem(null);
+    try {
+      const providers: AuthProviders = await authApi.providers();
+      if (providers.github) {
+        window.location.assign(authApi.githubLoginUrl());
+        return; // leaving the page: keep "Opening GitHub…"
+      }
+      setProblem(GITHUB_OFF);
+    } catch {
+      setProblem(SERVER_DOWN);
+    }
+    setChecking(false);
+  };
+
   return (
     <>
-      <a className="btn btn-github btn-block" href={authApi.githubLoginUrl()}>
+      <button type="button" className="btn btn-github btn-block" onClick={start} disabled={checking}>
         <TechIcon name="github" size={18} color="currentColor" />
-        Continue with GitHub
-      </a>
+        {checking ? "Opening GitHub…" : "Continue with GitHub"}
+      </button>
+      {problem && <Alert>{problem}</Alert>}
       <div className="auth-divider">
         <span>or with email</span>
       </div>
